@@ -57,6 +57,8 @@
                 <el-option label="苏州" value="苏州" />
                 <el-option label="北京" value="北京" />
                 <el-option label="广州" value="广州" />
+                <el-option label="南京" value="南京" />
+                <el-option label="合肥" value="合肥" />
               </el-select>
             </div>
             <el-input

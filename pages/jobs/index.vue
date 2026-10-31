@@ -33,6 +33,7 @@
                 <el-option label="北京" value="110100"></el-option>
                 <el-option label="广州" value="440100"></el-option>
                 <el-option label="南京" value="320100"></el-option>
+                <el-option label="合肥" value="340100"></el-option>
                 <el-option label="其他城市" value="other"></el-option>
               </el-select>
               <el-select v-model="educationFilter" placeholder="全部学历" style="width: 120px" @change="() => fetchJobs(false)">
