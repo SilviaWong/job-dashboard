@@ -1,13 +1,17 @@
 import { getPrisma } from '#prisma'
 
+const LIFECYCLE_STATUSES = new Set(['normal', 'expired'])
+
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')
   const body = await readBody(event)
   const prisma = getPrisma(event)
-  
-  if (!id || !body.status) {
+
+  if (!id || !body?.status) {
     return { success: false, message: 'Missing id or status' }
   }
+
+  const nextStatus = String(body.status).trim()
 
   try {
     const existing = await prisma.job.findUnique({
@@ -15,36 +19,51 @@ export default defineEventHandler(async (event) => {
       select: { id: true, status: true, applyStatus: true, appliedAt: true }
     })
 
-    const updateData: any = {
-      status: body.status,
-      applyStatus: body.status,
-      statusUpdatedAt: new Date()
+    if (!existing) {
+      return { success: false, message: 'Job not found' }
     }
 
-    if (body.status === 'applied' && (!existing || !existing.appliedAt)) {
+    const isLifecycle = LIFECYCLE_STATUSES.has(nextStatus.toLowerCase())
+    const fromStatus = isLifecycle
+      ? (existing.status || 'normal')
+      : (existing.applyStatus || 'none')
+
+    const updateData: any = {
+      statusUpdatedAt: new Date()
+    }
+    if (isLifecycle) {
+      updateData.status = nextStatus.toLowerCase()
+    } else {
+      updateData.applyStatus = nextStatus
+    }
+
+    if (nextStatus === 'applied' && !existing.appliedAt) {
       updateData.appliedAt = new Date()
     }
 
-    const job = await prisma.job.update({
-      where: { id },
-      data: updateData
+    const job = await prisma.$transaction(async (tx) => {
+      const updated = await tx.job.update({
+        where: { id },
+        data: updateData
+      })
+
+      if (fromStatus !== nextStatus) {
+        await tx.jobStatusLog.create({
+          data: {
+            jobRecordId: id,
+            fromStatus,
+            toStatus: nextStatus,
+            note: body.note || null
+          }
+        })
+      }
+
+      return updated
     })
 
-    // 阶段一双写：记录状态流转历史
-    if (existing && existing.status !== body.status) {
-      await prisma.jobStatusLog.create({
-        data: {
-          jobRecordId: id,
-          fromStatus: existing.status || 'normal',
-          toStatus: body.status,
-          note: body.note || null
-        }
-      })
-    }
-    
     return { success: true, data: job }
   } catch (error: any) {
-    return { success: false, error: error.message }
+    console.error('[PUT /api/jobs/:id/status] error:', error)
+    return { success: false, error: '更新职位状态失败' }
   }
 })
-

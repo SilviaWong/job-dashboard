@@ -2,28 +2,67 @@
   <div class="companies-page">
     <el-card shadow="never">
       <template #header>
-        <div class="card-header">
-          <div style="display: flex; align-items: center; gap: 14px;">
-            <span style="font-size: 18px; font-weight: 600;">🏢 企业全景</span>
-            <!-- 企业横向对比按钮 -->
-            <el-badge :value="comparedCompanies.length" :hidden="comparedCompanies.length === 0" type="danger">
-              <el-button 
-                type="warning" 
-                size="small" 
-                :disabled="comparedCompanies.length < 2"
-                @click="openCompareModal"
+        <div class="card-header-col">
+          <!-- 第一行：极简 3 Tab 分层 + 搜索 + 排序 + 更多筛选 -->
+          <div class="card-header">
+            <div class="view-tabs">
+              <button
+                v-for="tab in viewTabs"
+                :key="tab.key"
+                type="button"
+                class="view-tab-btn"
+                :class="{ 'is-active': activeViewTab === tab.key }"
+                :title="tab.desc"
+                @click="switchViewTab(tab.key)"
               >
-                ⚖️ 横向对比 ({{ comparedCompanies.length }}/4)
+                <span>{{ tab.label }}</span>
+                <span v-if="tabCounts[tab.key] !== undefined" class="tab-count">
+                  {{ tabCounts[tab.key] }}
+                </span>
+              </button>
+            </div>
+
+            <div class="header-right-tools">
+              <el-input
+                v-model="searchQuery"
+                placeholder="搜索公司名称、城市或职位..."
+                style="width: 220px"
+                clearable
+                @clear="handleFilterChange"
+              >
+                <template #prefix>
+                  <span>🔍</span>
+                </template>
+              </el-input>
+
+              <el-select v-model="sortBy" style="width: 150px;" @change="handleFilterChange">
+                <el-option label="🤖 最高 AI 匹配分" value="maxAiScore" />
+                <el-option label="🔥 近期活跃岗数" value="activeJobs" />
+                <el-option label="💰 平均薪资" value="avgSalary" />
+                <el-option label="🕒 最近活跃" value="latestUpdate" />
+                <el-option label="📊 总职位数" value="totalJobs" />
+              </el-select>
+
+              <el-badge :value="activeMoreFilterCount" :hidden="activeMoreFilterCount === 0" type="primary">
+                <el-button
+                  :type="showMoreFilters ? 'primary' : 'default'"
+                  plain
+                  @click="showMoreFilters = !showMoreFilters"
+                >
+                  <el-icon><SlidersHorizontal /></el-icon>&nbsp;更多筛选
+                </el-button>
+              </el-badge>
+
+              <el-button type="primary" @click="handleFilterChange" :loading="loading">
+                刷新
               </el-button>
-            </el-badge>
-            <el-button v-if="comparedCompanies.length > 0" size="small" text type="info" @click="clearCompared">
-              清空对比
-            </el-button>
+            </div>
           </div>
 
-          <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap;">
+          <!-- 可折叠更多筛选面板 -->
+          <div v-show="showMoreFilters" class="more-filters-panel">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 14px; color: #606266;">类型:</span>
+              <span style="font-size: 13px; color: #606266;">类型:</span>
               <el-radio-group v-model="agencyFilter" size="small" @change="handleFilterChange">
                 <el-radio-button value="direct">直招</el-radio-button>
                 <el-radio-button value="agency">代招</el-radio-button>
@@ -31,14 +70,7 @@
               </el-radio-group>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 14px; color: #606266;">职位状态:</span>
-              <el-radio-group v-model="status" size="small" @change="handleFilterChange">
-                <el-radio-button value="all">全部</el-radio-button>
-                <el-radio-button value="normal">常规</el-radio-button>
-              </el-radio-group>
-            </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 14px; color: #606266;">平台:</span>
+              <span style="font-size: 13px; color: #606266;">平台:</span>
               <el-select v-model="platformFilter" size="small" style="width: 105px;" @change="handleFilterChange">
                 <el-option label="全部" value="all" />
                 <el-option label="Boss直聘" value="Boss直聘" />
@@ -48,7 +80,7 @@
               </el-select>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 14px; color: #606266;">城市:</span>
+              <span style="font-size: 13px; color: #606266;">城市:</span>
               <el-select v-model="cityFilter" size="small" style="width: 110px;" @change="handleFilterChange">
                 <el-option label="全部城市" value="all" />
                 <el-option label="上海" value="上海" />
@@ -61,28 +93,33 @@
                 <el-option label="合肥" value="合肥" />
               </el-select>
             </div>
-            <el-input
-              v-model="searchQuery"
-              placeholder="搜索公司名称、城市或职位..."
-              style="width: 230px"
-              clearable
-              @clear="handleFilterChange"
-            >
-              <template #prefix>
-                <span>🔍</span>
-              </template>
-            </el-input>
-            <el-button type="primary" size="small" @click="handleFilterChange" :loading="loading">
-              刷新数据
-            </el-button>
+            <el-checkbox v-model="showBlacklisted" @change="handleFilterChange">
+              显示黑名单企业
+            </el-checkbox>
+            <el-button size="small" text type="info" @click="resetMoreFilters">重置筛选</el-button>
           </div>
         </div>
       </template>
 
       <div v-loading="loading">
-        <div style="margin-bottom: 15px; color: #606266; font-size: 14px; display: flex; justify-content: space-between; align-items: center;">
-          <span>共收录 <strong>{{ totalCompanies }}</strong> 家公司</span>
-          <span style="font-size: 12px; color: #94a3b8;">提示：勾选企业标题左侧的多选框，可选择 2~4 家企业进行多维度横向对比</span>
+        <div style="margin-bottom: 15px; color: #606266; font-size: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <span>{{ currentViewTabInfo.desc }} · 共 <strong>{{ totalCompanies }}</strong> 家企业</span>
+            <el-badge :value="comparedCompanies.length" :hidden="comparedCompanies.length === 0" type="danger">
+              <el-button
+                type="warning"
+                size="small"
+                :disabled="comparedCompanies.length < 2"
+                @click="openCompareModal"
+              >
+                ⚖️ 横向对比 ({{ comparedCompanies.length }}/4)
+              </el-button>
+            </el-badge>
+            <el-button v-if="comparedCompanies.length > 0" size="small" text type="info" @click="clearCompared">
+              清空对比
+            </el-button>
+          </div>
+          <span style="font-size: 12px; color: #94a3b8;">提示：勾选企业左侧复选框可选择 2~4 家企业进行横向对比</span>
         </div>
         
         <el-collapse v-if="companies.length > 0">
@@ -139,8 +176,14 @@
                   <el-tag size="small" type="success" v-if="!company.isAgency && (company.scale || company.rawData?.scale)">
                     {{ company.scale || company.rawData?.scale }}
                   </el-tag>
-                  <el-tag size="small" type="success" effect="dark" style="margin-left: 10px;">
-                    共 {{ company.jobs?.length || 0 }} 个职位
+                  <el-tag size="small" :type="company.activeJobsCount > 0 ? 'success' : 'info'" effect="dark" style="margin-left: 4px;">
+                    <span v-if="company.activeJobsCount > 0">🔥 {{ company.activeJobsCount }} 活跃 / </span>共 {{ company.jobs?.length || 0 }} 岗
+                  </el-tag>
+                  <el-tag v-if="company.favoritedCount > 0" size="small" type="warning" effect="light">
+                    ⭐ {{ company.favoritedCount }} 已收藏
+                  </el-tag>
+                  <el-tag v-if="company.isBlacklisted" size="small" type="danger" effect="dark">
+                    ⛔ 黑名单
                   </el-tag>
                 </div>
                 
@@ -284,10 +327,32 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Bot } from 'lucide-vue-next'
+import { Bot, SlidersHorizontal } from 'lucide-vue-next'
 import { parseSalary } from '~/utils/companyAnalytics'
+
+const viewTabs = [
+  {
+    key: 'recommended',
+    label: '🎯 优质在招企业',
+    desc: '近30天有活跃岗且 AI 评分 ≥ 65 分（自动排除黑名单）'
+  },
+  {
+    key: 'active',
+    label: '🔥 近期活跃企业',
+    desc: '近30天内仍有常规在招岗位的企业'
+  },
+  {
+    key: 'all',
+    label: '📦 全部历史企业',
+    desc: '包含全部历史收录与已失效归档的企业数据'
+  }
+]
+const activeViewTab = ref('recommended')
+const showMoreFilters = ref(false)
+const tabCounts = ref({})
+const currentViewTabInfo = computed(() => viewTabs.find(t => t.key === activeViewTab.value) || viewTabs[0])
 
 const loading = ref(false)
 const companies = ref([])
@@ -295,10 +360,42 @@ const totalCompanies = ref(0)
 const searchQuery = ref('')
 const page = ref(1)
 const pageSize = ref(20)
-const status = ref('normal')
+const sortBy = ref('maxAiScore')
 const agencyFilter = ref('direct')
 const platformFilter = ref('all')
 const cityFilter = ref('all')
+const showBlacklisted = ref(false)
+
+const activeMoreFilterCount = computed(() => {
+  let count = 0
+  if (agencyFilter.value !== 'direct') count++
+  if (platformFilter.value !== 'all') count++
+  if (cityFilter.value !== 'all') count++
+  if (showBlacklisted.value) count++
+  return count
+})
+
+const switchViewTab = (tabKey) => {
+  activeViewTab.value = tabKey
+  if (tabKey === 'recommended') {
+    sortBy.value = 'maxAiScore'
+  } else if (tabKey === 'active') {
+    sortBy.value = 'activeJobs'
+  } else {
+    sortBy.value = 'totalJobs'
+  }
+  page.value = 1
+  fetchCompanies()
+}
+
+const resetMoreFilters = () => {
+  agencyFilter.value = 'direct'
+  platformFilter.value = 'all'
+  cityFilter.value = 'all'
+  showBlacklisted.value = false
+  page.value = 1
+  fetchCompanies()
+}
 
 const jobDetailDrawerRef = ref(null)
 const compareModalRef = ref(null)
@@ -468,7 +565,10 @@ const fetchCompanies = async () => {
         page: page.value,
         pageSize: pageSize.value,
         query: searchQuery.value,
-        status: status.value,
+        viewTab: activeViewTab.value,
+        includeTabCounts: 'true',
+        sortBy: sortBy.value,
+        showBlacklisted: showBlacklisted.value,
         agencyFilter: agencyFilter.value,
         platformFilter: platformFilter.value,
         cityFilter: cityFilter.value
@@ -478,6 +578,9 @@ const fetchCompanies = async () => {
     if (res.success) {
       companies.value = res.data || []
       totalCompanies.value = res.total || 0
+      if (res.tabCounts) {
+        tabCounts.value = res.tabCounts
+      }
     }
   } catch (error) {
     console.error('Failed to fetch companies:', error)
@@ -536,12 +639,85 @@ onMounted(() => {
   justify-content: flex-end;
 }
 
+.card-header-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.view-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+
+.view-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.view-tab-btn:hover {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.view-tab-btn.is-active {
+  background: #ffffff;
+  color: #007aff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.tab-count {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.12);
+  color: #64748b;
+  font-weight: 600;
+}
+
+.view-tab-btn.is-active .tab-count {
+  background: rgba(0, 122, 255, 0.12);
+  color: #007aff;
+}
+
+.header-right-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.more-filters-panel {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
 }
 
 .company-title-wrapper {
@@ -579,6 +755,8 @@ onMounted(() => {
 .company-header-actions {
   display: flex;
   align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .platform-tags {

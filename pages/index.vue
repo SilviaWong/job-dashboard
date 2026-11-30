@@ -2,9 +2,8 @@
   <div></div>
 </template>
 
-<script setup>
-import { navigateTo } from '#app'
-
-// 重定向到职位大厅
-navigateTo('/jobs')
+<script setup lang="ts">
+definePageMeta({
+  middleware: () => navigateTo('/jobs', { replace: true })
+})
 </script>

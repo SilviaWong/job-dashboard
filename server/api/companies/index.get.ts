@@ -7,6 +7,10 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
   const status = query.status as string || 'normal'
+  const viewTab = (query.viewTab as string) || '' // 'recommended' | 'active' | 'all' | ''
+  const showBlacklisted = query.showBlacklisted === 'true'
+  const includeTabCounts = query.includeTabCounts === 'true'
+  const sortBy = (query.sortBy as string) || (viewTab === 'recommended' ? 'maxAiScore' : (viewTab === 'active' ? 'activeJobs' : 'totalJobs'))
 
   let jobWhere: any = {
     status: {
@@ -14,7 +18,9 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  if (status === 'normal') {
+  if (viewTab === 'all') {
+    // 全部历史企业：加载全部未物理删除职位用于完整聚合
+  } else if (status === 'normal' || viewTab === 'recommended' || viewTab === 'active') {
     jobWhere.isHidden = false
     jobWhere.status = 'normal'
   }
@@ -59,7 +65,11 @@ export default defineEventHandler(async (event) => {
         dataSource: true,
         platformPublishTime: true,
         platformUpdateTime: true,
-        status: true
+        status: true,
+        isHidden: true,
+        isFavorited: true,
+        applyStatus: true,
+        salaryAvg: true
       }
     })
 
@@ -315,7 +325,10 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 4. 将 Map 转为 Array，按职位数量倒序排列，并把 Set 转成 Array
+    // 4. 将 Map 转为 Array，计算公司级决策指标并把 Set 转成 Array
+    const nowTs = Date.now()
+    const ms30d = 30 * 24 * 60 * 60 * 1000
+
     let finalArray = Array.from(resultNodes.values()).map(c => {
       const sortedCitiesWithCount = Array.from((c.cityMap as Map<string, number>).entries())
         .sort((a, b) => b[1] - a[1])
@@ -330,6 +343,64 @@ export default defineEventHandler(async (event) => {
         .sort((a, b) => b[1] - a[1])
         .map(([scale, count]) => ({ scale, count }))
 
+      // 计算公司级求职决策聚合指标
+      let maxAiScore: number | null = null
+      let aiScoreSum = 0
+      let aiScoreCount = 0
+      let activeJobsCount = 0
+      let highMatchActiveCount = 0
+      let salarySum = 0
+      let salaryCount = 0
+      let favoritedCount = 0
+      let latestUpdateTime = 0
+
+      for (const j of c.jobs) {
+        const score = typeof j.aiResult?.score === 'number' ? j.aiResult.score : null
+        if (score !== null) {
+          if (maxAiScore === null || score > maxAiScore) maxAiScore = score
+          aiScoreSum += score
+          aiScoreCount++
+        }
+
+        const lastSeenTs = j.lastSeen ? new Date(j.lastSeen).getTime() : (j.updatedAt ? new Date(j.updatedAt).getTime() : 0)
+        if (lastSeenTs > latestUpdateTime) latestUpdateTime = lastSeenTs
+
+        const isActiveJob = j.status === 'normal' && !j.isHidden && (nowTs - lastSeenTs <= ms30d) && j.hrActiveLevel !== 'zombie'
+        if (isActiveJob) {
+          activeJobsCount++
+          if (score !== null && score >= 65) {
+            highMatchActiveCount++
+          }
+        }
+
+        if (typeof j.salaryAvg === 'number' && j.salaryAvg > 0) {
+          salarySum += j.salaryAvg
+          salaryCount++
+        }
+
+        if (j.isFavorited || (j.applyStatus && j.applyStatus !== 'none')) {
+          favoritedCount++
+        }
+      }
+
+      // 将公司内部职位按：有效活跃优先 -> AI 评分从高到低 -> 最近更新排序
+      c.jobs.sort((a: any, b: any) => {
+        const aLast = a.lastSeen ? new Date(a.lastSeen).getTime() : 0
+        const bLast = b.lastSeen ? new Date(b.lastSeen).getTime() : 0
+        const aActive = (a.status === 'normal' && !a.isHidden && (nowTs - aLast <= ms30d) && a.hrActiveLevel !== 'zombie') ? 1 : 0
+        const bActive = (b.status === 'normal' && !b.isHidden && (nowTs - bLast <= ms30d) && b.hrActiveLevel !== 'zombie') ? 1 : 0
+        if (bActive !== aActive) return bActive - aActive
+        const aScore = a.aiResult?.score ?? -1
+        const bScore = b.aiResult?.score ?? -1
+        if (bScore !== aScore) return bScore - aScore
+        return bLast - aLast
+      })
+
+      const isBlacklisted =
+        blacklistedSet.has(c.companyName) ||
+        (c.companyFullName ? blacklistedSet.has(c.companyFullName) : false) ||
+        (c.brandName ? blacklistedSet.has(c.brandName) : false)
+
       const { cityMap, clientIndustriesMap, clientScalesMap, ...rest } = c
 
       return {
@@ -340,12 +411,17 @@ export default defineEventHandler(async (event) => {
         clientCompanies: Array.from(c.clientCompanies || []),
         clientIndustriesWithCount: sortedClientIndustries,
         clientScalesWithCount: sortedClientScales,
-        platformStats: c.platformStats || {}
+        platformStats: c.platformStats || {},
+        maxAiScore,
+        avgAiScore: aiScoreCount > 0 ? Math.round(aiScoreSum / aiScoreCount) : null,
+        activeJobsCount,
+        highMatchActiveCount,
+        avgSalary: salaryCount > 0 ? Math.round((salarySum / salaryCount) * 10) / 10 : 0,
+        favoritedCount,
+        latestUpdateTime,
+        isBlacklisted
       }
     })
-
-    // Sort by jobs count descending
-    finalArray.sort((a, b) => b.jobs.length - a.jobs.length)
 
     // Handle Search Query & Filters
     const queryParams = getQuery(event)
@@ -360,6 +436,10 @@ export default defineEventHandler(async (event) => {
       finalArray = finalArray.filter(c => !c.isAgency)
     } else if (agencyFilter === 'agency') {
       finalArray = finalArray.filter(c => c.isAgency)
+    }
+
+    if (!showBlacklisted) {
+      finalArray = finalArray.filter(c => !c.isBlacklisted)
     }
 
     if (platformFilter !== 'all') {
@@ -384,6 +464,45 @@ export default defineEventHandler(async (event) => {
           (j.city && j.city.toLowerCase().includes(searchStr))
         )
       )
+    }
+
+    // 计算极简 Tab 计数（在基础维度过滤之后、viewTab 过滤之前）
+    const tabCounts = includeTabCounts
+      ? {
+          recommended: finalArray.filter(c => c.highMatchActiveCount > 0).length,
+          active: finalArray.filter(c => c.activeJobsCount > 0).length,
+          all: finalArray.length
+        }
+      : undefined
+
+    // 应用 viewTab 分层过滤
+    if (viewTab === 'recommended') {
+      finalArray = finalArray.filter(c => c.highMatchActiveCount > 0)
+    } else if (viewTab === 'active') {
+      finalArray = finalArray.filter(c => c.activeJobsCount > 0)
+    }
+
+    // 动态排序
+    if (sortBy === 'maxAiScore') {
+      finalArray.sort((a, b) => {
+        const scoreDiff = (b.maxAiScore ?? -1) - (a.maxAiScore ?? -1)
+        if (scoreDiff !== 0) return scoreDiff
+        const activeDiff = b.highMatchActiveCount - a.highMatchActiveCount
+        if (activeDiff !== 0) return activeDiff
+        return b.activeJobsCount - a.activeJobsCount
+      })
+    } else if (sortBy === 'activeJobs') {
+      finalArray.sort((a, b) => {
+        const diff = b.activeJobsCount - a.activeJobsCount
+        if (diff !== 0) return diff
+        return (b.maxAiScore ?? -1) - (a.maxAiScore ?? -1)
+      })
+    } else if (sortBy === 'avgSalary') {
+      finalArray.sort((a, b) => b.avgSalary - a.avgSalary)
+    } else if (sortBy === 'latestUpdate') {
+      finalArray.sort((a, b) => b.latestUpdateTime - a.latestUpdateTime)
+    } else {
+      finalArray.sort((a, b) => b.jobs.length - a.jobs.length)
     }
 
     const total = finalArray.length
@@ -476,7 +595,8 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       data: paginatedArray,
-      total
+      total,
+      ...(tabCounts ? { tabCounts } : {})
     }
   } catch (error: any) {
     return { success: false, error: error.message }

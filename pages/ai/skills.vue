@@ -129,7 +129,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Plus, Edit, Delete, Wand2, Check, Info } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
-import dayjs from 'dayjs'
+import { formatDateTimeMinute } from '~/utils/jobTimeUtils'
 
 const skills = ref([])
 const loading = ref(false)
@@ -169,10 +169,7 @@ const fetchSkills = async () => {
   }
 }
 
-const formatDate = (date) => {
-  if (!date) return '-'
-  return dayjs(date).format('YYYY-MM-DD HH:mm')
-}
+const formatDate = (date) => formatDateTimeMinute(date)
 
 const handleCreate = () => {
   isEdit.value = false

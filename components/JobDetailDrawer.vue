@@ -577,14 +577,30 @@ const copySkillResult = async () => {
   }
 }
 
-const open = (jobData, initialTab = 'ai') => {
-  job.value = jobData
+let openRequestSeq = 0
+
+const open = async (jobData, initialTab = 'ai') => {
+  const normalizedInput = typeof jobData === 'string' ? { id: jobData } : (jobData ? { ...jobData } : null)
+  const requestId = ++openRequestSeq
+  job.value = normalizedInput
   rightTab.value = initialTab
   visible.value = true
   activeSkillResult.value = ''
   gapResult.value = null
   fetchSkills()
   fetchResumeProfiles()
+
+  const targetId = normalizedInput?.id || normalizedInput?.jobId
+  if (!normalizedInput?.jobDesc && targetId) {
+    try {
+      const res = await $fetch(`/api/jobs/${targetId}`)
+      if (requestId === openRequestSeq && res?.success && res.data) {
+        job.value = { ...normalizedInput, ...res.data }
+      }
+    } catch (e) {
+      console.warn('Failed to lazy load job full detail:', e)
+    }
+  }
 }
 
 const onInterviewUpdated = () => {
@@ -592,10 +608,11 @@ const onInterviewUpdated = () => {
 }
 
 const markAsExpired = async (jobData) => {
-  if (!jobData || !jobData.jobId) return
+  const targetId = jobData?.id || jobData?.jobId
+  if (!targetId) return
   marking.value = true
   try {
-    const res = await $fetch(`/api/jobs/${jobData.id}/status`, {
+    const res = await $fetch(`/api/jobs/${targetId}/status`, {
       method: 'PUT',
       body: { status: JobStatus.EXPIRED }
     })
@@ -690,41 +707,9 @@ const formatDesc = (desc) => {
   return formattedLines.join('\n') || '暂无描述'
 }
 
-const formatAiAnalysis = (text) => {
-  if (!text) return '暂无分析结果'
-  let formatted = String(text)
-  
-  // Horizontal rules
-  formatted = formatted.replace(/^---$/gm, '\n\n<hr class="ai-hr" />\n\n')
+import { formatSafeAiMarkdown } from '~/utils/safeMarkdown'
 
-  // Headers
-  formatted = formatted.replace(/^### (.*?)$/gm, '\n\n<h3>$1</h3>\n\n')
-  formatted = formatted.replace(/^## (.*?)$/gm, '\n\n<h2>$1</h2>\n\n')
-  formatted = formatted.replace(/^# (.*?)$/gm, '\n\n<h1>$1</h1>\n\n')
-  
-  // Bold
-  formatted = formatted.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-  
-  // Unordered Lists
-  formatted = formatted.replace(/^\s*[-*]\s+(.*?)$/gm, '<li>$1</li>')
-  formatted = formatted.replace(/(<li>.*?<\/li>(?:\s*<li>.*?<\/li>)*)/g, (match, p1) => `\n\n<ul>${p1.replace(/\n/g, '')}</ul>\n\n`)
-  
-  // Numbered lists
-  formatted = formatted.replace(/^\s*(\d+)[.、)]\s*(.*?)$/gm, '<li class="num" value="$1">$2</li>')
-  formatted = formatted.replace(/(<li class="num"[^>]*>.*?<\/li>(?:\s*<li class="num"[^>]*>.*?<\/li>)*)/g, (match, p1) => `\n\n<ol>${p1.replace(/\n/g, '')}</ol>\n\n`)
-  
-  // Convert remaining newlines into paragraphs, skipping block elements
-  formatted = formatted.split(/\n\s*\n/).map(block => {
-    const trimmed = block.trim()
-    if (!trimmed) return ''
-    if (trimmed.startsWith('<h') || trimmed.startsWith('<ul') || trimmed.startsWith('<ol') || trimmed.startsWith('<details') || trimmed.startsWith('<hr')) {
-      return block
-    }
-    return `<p>${block.replace(/\n/g, '<br>')}</p>`
-  }).join('')
-  
-  return formatted
-}
+const formatAiAnalysis = (text) => formatSafeAiMarkdown(text, '暂无分析结果')
 
 const getJobUrl = (jobData) => {
   if (!jobData) return ''

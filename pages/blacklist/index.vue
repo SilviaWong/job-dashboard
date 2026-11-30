@@ -246,16 +246,16 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
-import { Ban } from 'lucide-vue-next'
 import {
-  ChatDotRound,
-  ChatLineRound,
+  Ban,
+  MessageCircle as ChatDotRound,
+  MessageSquareText as ChatLineRound,
   User,
   Briefcase,
   Plus,
-  Refresh,
+  RefreshCw as Refresh,
   Search
-} from '@element-plus/icons-vue'
+} from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 
 const loading = ref(false)

@@ -1,13 +1,20 @@
 <template>
   <el-dialog
     v-model="visible"
-    :title="'🏢 ' + (company?.companyName || '企业') + ' · 招聘画像与趋势'"
+    :title="'🏢 ' + (company?.companyName || '企业') + ' · 招聘画像与背调准备'"
     width="84%"
     top="4vh"
     destroy-on-close
     class="company-analytics-modal"
   >
-    <div v-if="analysis" class="analytics-container">
+    <div v-if="analysis" class="modal-mode-tabs">
+      <el-radio-group v-model="activeModalTab" size="default">
+        <el-radio-button value="analytics">📊 招聘画像与趋势</el-radio-button>
+        <el-radio-button value="prep">📝 背调与面试准备</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <div v-if="analysis && activeModalTab === 'analytics'" class="analytics-container">
       <!-- 头部概览卡片 -->
       <div class="company-header-hero">
         <div class="hero-left">
@@ -365,6 +372,116 @@
       </div>
     </div>
 
+    <!-- 背调与面试准备 Tab -->
+    <div v-else-if="analysis && activeModalTab === 'prep'" v-loading="noteLoading" class="prep-container">
+      <!-- 1. 一键外部背调入口 -->
+      <div class="prep-card">
+        <div class="prep-card-header">
+          <div>
+            <h4 class="prep-card-title">🔍 一键外部背调入口</h4>
+            <span class="prep-card-sub">快速核查工商参保、劳动仲裁、加班风评与在职评价（目标：{{ prepTargetName }}）</span>
+          </div>
+        </div>
+        <div class="external-links-row">
+          <a :href="`https://aiqicha.baidu.com/s?q=${encodeURIComponent(prepTargetName)}`" target="_blank" rel="noopener noreferrer" class="ext-link-btn">
+            🏢 爱企查（工商/参保）
+          </a>
+          <a :href="`https://www.qcc.com/web/search?key=${encodeURIComponent(prepTargetName)}`" target="_blank" rel="noopener noreferrer" class="ext-link-btn">
+            ⚖️ 企查查（诉讼/仲裁）
+          </a>
+          <a :href="`https://maimai.cn/web/search_center?type=feed&query=${encodeURIComponent(prepTargetName)}`" target="_blank" rel="noopener noreferrer" class="ext-link-btn">
+            💬 脉脉（风评/加班）
+          </a>
+          <a :href="`https://www.zhihu.com/search?type=content&q=${encodeURIComponent(prepTargetName + ' 怎么样')}`" target="_blank" rel="noopener noreferrer" class="ext-link-btn">
+            📖 知乎（评价/体验）
+          </a>
+        </div>
+      </div>
+
+      <!-- 2. AI 公司全景调研简报 -->
+      <div class="prep-card">
+        <div class="prep-card-header">
+          <div>
+            <h4 class="prep-card-title">🤖 AI 公司全景调研简报</h4>
+            <span class="prep-card-sub">基于企业信息与该公司 {{ company?.jobs?.length || 0 }} 个岗位 JD，自动推演团队用人意图、调研重点与定制反问</span>
+          </div>
+          <el-button type="primary" size="small" :loading="generatingBrief" @click="generateAiBrief">
+            {{ companyNote.aiBrief ? '🔄 重新生成简报' : '✨ 一键生成 AI 调研简报' }}
+          </el-button>
+        </div>
+        <div v-if="companyNote.aiBrief" class="ai-brief-box">{{ companyNote.aiBrief }}</div>
+        <el-empty v-else description="点击右上角按钮，让 AI 汇总该企业多个岗位自动生成调研简报与反问清单" :image-size="60" />
+      </div>
+
+      <!-- 3. 投前避坑 & Offer 核实清单 -->
+      <div class="prep-card">
+        <div class="prep-card-header">
+          <div>
+            <h4 class="prep-card-title">✅ 投前避坑 & Offer 核实清单</h4>
+            <span class="prep-card-sub">勾选后自动保存，避免遗漏关键风险项（已完成 {{ checkedChecklistCount }} / {{ checklistItems.length }} 项）</span>
+          </div>
+        </div>
+        <div class="checklist-grid">
+          <label
+            v-for="item in checklistItems"
+            :key="item.key"
+            class="checklist-item"
+            :class="{ 'is-checked': !!companyNote.riskChecklist[item.key] }"
+          >
+            <el-checkbox
+              :model-value="!!companyNote.riskChecklist[item.key]"
+              @change="(val) => toggleChecklistItem(item.key, val)"
+            >
+              <span class="checklist-title">{{ item.label }}</span>
+            </el-checkbox>
+            <div class="checklist-desc">{{ item.desc }}</div>
+          </label>
+        </div>
+      </div>
+
+      <!-- 4. 调研与面试笔记 -->
+      <div class="prep-card">
+        <div class="prep-card-header">
+          <div>
+            <h4 class="prep-card-title">📓 我的调研与面试笔记</h4>
+            <span class="prep-card-sub">按公司持久化沉淀，下次面试或复盘随时查看</span>
+          </div>
+          <el-button type="success" size="small" :loading="savingNote" @click="saveCompanyNote">
+            💾 保存笔记
+          </el-button>
+        </div>
+        <div class="notes-form-grid">
+          <div class="note-field">
+            <label class="note-label">核心业务、产品体验与竞品笔记</label>
+            <el-input
+              v-model="companyNote.businessModel"
+              type="textarea"
+              :rows="3"
+              placeholder="记录它的盈利模式、核心产品体验、主要竞争对手与行业地位..."
+            />
+          </div>
+          <div class="note-field">
+            <label class="note-label">面试前调研重点 & 定制反问清单</label>
+            <el-input
+              v-model="companyNote.interviewPrep"
+              type="textarea"
+              :rows="3"
+              placeholder="记录准备向面试官/HR 反问的问题（如 HC 来源、前3个月目标、考核指标等）..."
+            />
+          </div>
+          <div class="note-field">
+            <label class="note-label">Offer 核实记录（签约主体 / 薪资结构 / 汇报线）</label>
+            <el-input
+              v-model="companyNote.offerNotes"
+              type="textarea"
+              :rows="2"
+              placeholder="记录签约主体、Base 与绩效比例、年终奖规则、公积金比例、直属上级等..."
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+
     <template #footer>
       <div class="dialog-footer">
         <el-button @click="visible = false">关闭</el-button>
@@ -405,12 +522,144 @@ const visible = ref(false)
 const company = ref(null)
 const selectedPlatform = ref('all')
 const descExpanded = ref(false)
+const activeModalTab = ref('analytics')
+
+// 背调与面试准备状态
+const noteLoading = ref(false)
+const savingNote = ref(false)
+const generatingBrief = ref(false)
+const companyNote = ref({
+  businessModel: '',
+  riskChecklist: {},
+  interviewPrep: '',
+  offerNotes: '',
+  aiBrief: ''
+})
+
+const checklistItems = [
+  { key: 'insuredChecked', label: '工商参保人数与实缴核查', desc: '确认参保人数与招聘声称规模匹配，排除空壳/皮包公司' },
+  { key: 'arbitrationChecked', label: '劳动仲裁与司法诉讼排查', desc: '查看近期是否有大量欠薪、违法辞退或限高记录' },
+  { key: 'overtimeChecked', label: '作息与加班风评核查', desc: '通过脉脉/小红书确认是否大小周、隐形加班与裁员口碑' },
+  { key: 'housingFundChecked', label: '公积金基数与缴纳比例', desc: '确认是否全额缴纳五险一金及实际缴纳比例' },
+  { key: 'contractSubjectChecked', label: '劳动合同签约主体核实', desc: '确认签约甲方为核心主体而非第三方外包/劳务派遣' },
+  { key: 'salaryStructureChecked', label: 'Base/绩效/年终奖结构', desc: '问清固定薪资占比、绩效扣发规则与试用期是否打折' }
+]
+
+const checkedChecklistCount = computed(() => {
+  return checklistItems.filter(item => !!companyNote.value.riskChecklist?.[item.key]).length
+})
+
+const prepTargetName = computed(() => {
+  return basicInfo.value?.companyFullName || company.value?.companyFullName || company.value?.companyName || ''
+})
+
+const loadCompanyNote = async (companyName) => {
+  if (!companyName) return
+  noteLoading.value = true
+  try {
+    const res = await $fetch('/api/companies/note', {
+      params: { companyName }
+    })
+    if (res?.success && res.data) {
+      companyNote.value = {
+        businessModel: res.data.businessModel || '',
+        riskChecklist: res.data.riskChecklist || {},
+        interviewPrep: res.data.interviewPrep || '',
+        offerNotes: res.data.offerNotes || '',
+        aiBrief: res.data.aiBrief || ''
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load company note:', e)
+  } finally {
+    noteLoading.value = false
+  }
+}
+
+const saveCompanyNote = async (silent = false) => {
+  const companyName = company.value?.companyName
+  if (!companyName) return
+  savingNote.value = true
+  try {
+    const res = await $fetch('/api/companies/note', {
+      method: 'PUT',
+      body: {
+        companyName,
+        ...companyNote.value
+      }
+    })
+    if (res?.success) {
+      if (!silent) ElMessage.success('背调与面试笔记已保存')
+    } else if (!silent) {
+      ElMessage.error(res?.error || '保存失败')
+    }
+  } catch (e) {
+    console.error('Failed to save company note:', e)
+    if (!silent) ElMessage.error('保存失败')
+  } finally {
+    savingNote.value = false
+  }
+}
+
+const toggleChecklistItem = (key, val) => {
+  companyNote.value.riskChecklist = {
+    ...companyNote.value.riskChecklist,
+    [key]: !!val
+  }
+  saveCompanyNote(true)
+}
+
+const generateAiBrief = async () => {
+  const companyName = company.value?.companyName
+  if (!companyName) return
+  generatingBrief.value = true
+  try {
+    const res = await $fetch('/api/companies/ai-brief', {
+      method: 'POST',
+      body: {
+        companyName,
+        companyInfo: {
+          companyFullName: prepTargetName.value,
+          industry: basicInfo.value?.industry,
+          scale: basicInfo.value?.scale,
+          stage: basicInfo.value?.stage,
+          companyType: basicInfo.value?.companyType,
+          isAgency: company.value?.isAgency
+        },
+        totalJobsCount: company.value?.jobs?.length || 0,
+        jobs: (company.value?.jobs || []).slice(0, 15)
+      }
+    })
+    if (res?.success && res.data?.aiBrief) {
+      companyNote.value.aiBrief = res.data.aiBrief
+      ElMessage.success('AI 公司全景调研简报已生成并保存')
+    } else {
+      ElMessage.error(res?.error || '生成失败')
+    }
+  } catch (e) {
+    console.error('Failed to generate AI brief:', e)
+    ElMessage.error('生成 AI 简报失败')
+  } finally {
+    generatingBrief.value = false
+  }
+}
 
 const open = (companyData) => {
   company.value = companyData
   selectedPlatform.value = 'all'
   descExpanded.value = false
+  activeModalTab.value = 'analytics'
+  companyNote.value = {
+    businessModel: '',
+    riskChecklist: {},
+    interviewPrep: '',
+    offerNotes: '',
+    aiBrief: ''
+  }
   visible.value = true
+  if (companyData?.companyName) {
+    loadCompanyNote(companyData.companyName)
+  }
 }
 
 defineExpose({ open })
@@ -1085,6 +1334,137 @@ const expDistOption = computed(() => {
   font-weight: 500;
 }
 
+.modal-mode-tabs {
+  margin-bottom: 16px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.prep-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.prep-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px 20px;
+}
+
+.prep-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.prep-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.prep-card-sub {
+  font-size: 12.5px;
+  color: #64748b;
+  display: block;
+  margin-top: 2px;
+}
+
+.external-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ext-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: all 0.2s ease;
+}
+
+.ext-link-btn:hover {
+  background: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.ai-brief-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #1e293b;
+  white-space: pre-wrap;
+}
+
+.checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.checklist-item {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.checklist-item.is-checked {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+
+.checklist-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.checklist-desc {
+  font-size: 12px;
+  color: #64748b;
+  margin-left: 24px;
+  margin-top: 2px;
+}
+
+.notes-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.note-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
 @media (max-width: 900px) {
   .company-header-hero {
     flex-direction: column;
@@ -1094,7 +1474,8 @@ const expDistOption = computed(() => {
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
   }
-  .two-charts-row {
+  .two-charts-row,
+  .checklist-grid {
     grid-template-columns: 1fr;
   }
 }

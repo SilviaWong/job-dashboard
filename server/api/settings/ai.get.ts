@@ -1,4 +1,5 @@
 import { getPrisma } from '#prisma'
+import { maskApiKey } from '../../utils/aiSecurity'
 
 export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
@@ -6,7 +7,7 @@ export default defineEventHandler(async (event) => {
     let settings = await prisma.aiSettings.findUnique({
       where: { id: 'default' }
     })
-    
+
     // If no settings exist, create a default one
     if (!settings) {
       settings = await prisma.aiSettings.create({
@@ -20,10 +21,12 @@ export default defineEventHandler(async (event) => {
         }
       })
     }
-    
+
     const parsedProfiles = JSON.parse(settings.profiles || '[]')
     const normalizedProfiles = parsedProfiles.map((p: any) => ({
       ...p,
+      key: maskApiKey(p.key),
+      hasKey: Boolean(p.key && String(p.key).trim()),
       mode: p.mode || (p.model?.toLowerCase().includes('gemini') ? 'gemini' : p.model?.toLowerCase().includes('claude') ? 'claude' : 'openai')
     }))
 
@@ -35,6 +38,7 @@ export default defineEventHandler(async (event) => {
       }
     }
   } catch (error: any) {
-    return { success: false, error: error.message }
+    console.error('[GET /api/settings/ai] error:', error)
+    return { success: false, error: '获取 AI 配置失败' }
   }
 })

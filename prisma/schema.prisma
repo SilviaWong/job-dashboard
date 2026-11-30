@@ -276,3 +276,17 @@ model ResumeProfile {
   @@map("resume_profiles")
 }
 
+// 企业背调、面试准备与 Offer 核实档案
+model CompanyNote {
+  companyName    String   @id
+  businessModel  String?  // 核心业务、产品体验与竞品笔记
+  riskChecklist  String?  // JSON string: 背调与 Offer 核实清单勾选状态
+  interviewPrep  String?  // 面试前调研重点与定制反问清单
+  offerNotes     String?  // Offer 薪资结构、签约主体与汇报线核实记录
+  aiBrief        String?  // AI 生成的公司全景调研简报
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("company_notes")
+}
+

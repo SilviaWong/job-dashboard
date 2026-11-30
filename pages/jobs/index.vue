@@ -4,27 +4,60 @@
       <!-- Toolbar -->
       <template #header>
         <div class="toolbar">
-          <div class="toolbar-row">
-            <h2>职位列表 <el-tag type="info" size="small">{{ total }}</el-tag></h2>
-          </div>
-          
-          <div class="toolbar-row">
-            <div class="filters">
-              <el-input 
-                v-model="keywordFilter" 
-                placeholder="搜索职位或公司" 
-                clearable 
-                style="width: 180px" 
+          <!-- 第一行：极简 Tab 分层 + 搜索 + 高级筛选开关 -->
+          <div class="toolbar-row top-tab-row">
+            <div class="view-tabs">
+              <button
+                v-for="tab in viewTabs"
+                :key="tab.key"
+                type="button"
+                class="view-tab-btn"
+                :class="{ 'is-active': activeViewTab === tab.key }"
+                :title="tab.desc"
+                @click="switchViewTab(tab.key)"
+              >
+                <span class="tab-label">{{ tab.label }}</span>
+                <span v-if="tabCounts[tab.key] !== undefined" class="tab-count">
+                  {{ tabCounts[tab.key] }}
+                </span>
+              </button>
+            </div>
+
+            <div class="top-right-controls">
+              <el-input
+                v-model="keywordFilter"
+                placeholder="搜索职位或公司"
+                clearable
+                style="width: 210px"
                 @change="() => fetchJobs(false)"
               />
-              <el-select v-model="platformFilter" placeholder="全部平台" style="width: 120px" @change="() => fetchJobs(false)">
+              <el-badge :value="activeAdvancedFilterCount" :hidden="activeAdvancedFilterCount === 0" type="primary">
+                <el-button
+                  :type="showAdvancedFilters ? 'primary' : 'default'"
+                  plain
+                  size="default"
+                  @click="showAdvancedFilters = !showAdvancedFilters"
+                >
+                  <el-icon><SlidersHorizontal /></el-icon>&nbsp;高级筛选
+                </el-button>
+              </el-badge>
+              <el-button type="primary" @click="() => fetchJobs(false)" :loading="loading">
+                刷新
+              </el-button>
+            </div>
+          </div>
+
+          <!-- 可折叠的高级筛选面板（默认隐藏，保持界面极简） -->
+          <div v-show="showAdvancedFilters" class="toolbar-row advanced-filters-panel">
+            <div class="filters">
+              <el-select v-model="platformFilter" placeholder="全部平台" style="width: 115px" @change="() => fetchJobs(false)">
                 <el-option label="全部平台" value="all"></el-option>
                 <el-option label="Boss直聘" value="Boss直聘"></el-option>
                 <el-option label="前程无忧" value="51job"></el-option>
                 <el-option label="智联招聘" value="智联"></el-option>
                 <el-option label="猎聘" value="猎聘"></el-option>
               </el-select>
-              <el-select v-model="cityFilter" placeholder="全部城市" style="width: 115px" @change="() => fetchJobs(false)">
+              <el-select v-model="cityFilter" placeholder="全部城市" style="width: 110px" @change="() => fetchJobs(false)">
                 <el-option label="全部城市" value="all"></el-option>
                 <el-option label="上海" value="310100"></el-option>
                 <el-option label="杭州" value="330100"></el-option>
@@ -36,7 +69,7 @@
                 <el-option label="合肥" value="340100"></el-option>
                 <el-option label="其他城市" value="other"></el-option>
               </el-select>
-              <el-select v-model="educationFilter" placeholder="全部学历" style="width: 120px" @change="() => fetchJobs(false)">
+              <el-select v-model="educationFilter" placeholder="全部学历" style="width: 110px" @change="() => fetchJobs(false)">
                 <el-option label="全部学历" value="all"></el-option>
                 <el-option label="不限" value="不限"></el-option>
                 <el-option label="大专" value="大专"></el-option>
@@ -44,18 +77,36 @@
                 <el-option label="硕士" value="硕士"></el-option>
                 <el-option label="博士" value="博士"></el-option>
               </el-select>
-              <el-select v-model="aiDiagnosisFilter" placeholder="AI诊断状态" style="width: 120px" @change="() => fetchJobs(false)">
-                <el-option label="全部状态" value="all"></el-option>
-                <el-option label="已诊断" value="diagnosed"></el-option>
-                <el-option label="未诊断" value="undiagnosed"></el-option>
-              </el-select>
-              <el-select v-model="salaryFilter" placeholder="薪资范围" style="width: 120px" @change="() => fetchJobs(false)">
+              <el-select v-model="salaryFilter" placeholder="薪资范围" style="width: 115px" @change="() => fetchJobs(false)">
                 <el-option label="全部薪资" value="all"></el-option>
                 <el-option label="10k以下" value="0-10"></el-option>
                 <el-option label="10k-20k" value="10-20"></el-option>
                 <el-option label="20k-30k" value="20-30"></el-option>
                 <el-option label="30k-50k" value="30-50"></el-option>
                 <el-option label="50k以上" value="50-999"></el-option>
+              </el-select>
+              <el-select v-model="headhunterFilter" placeholder="招聘来源" style="width: 135px" @change="() => fetchJobs(false)">
+                <el-option label="全部来源" value="all"></el-option>
+                <el-option label="🏢 仅看直招" value="direct"></el-option>
+                <el-option label="🤝 仅看猎头/外包" value="headhunter"></el-option>
+              </el-select>
+              <el-select v-model="hrActiveFilter" placeholder="HR活跃度" style="width: 130px" @change="() => fetchJobs(false)">
+                <el-option label="全部活跃度" value="all"></el-option>
+                <el-option label="🟢 HR活跃" value="active"></el-option>
+                <el-option label="🟡 一般活跃" value="moderate"></el-option>
+                <el-option label="🧟 僵尸岗" value="zombie"></el-option>
+                <el-option label="⏳ 状态失效" value="stale"></el-option>
+              </el-select>
+              <el-select v-model="minAiScoreFilter" placeholder="AI 最低分" style="width: 125px" @change="() => fetchJobs(false)">
+                <el-option label="不限评分" :value="0"></el-option>
+                <el-option label="🤖 ≥ 70 分" :value="70"></el-option>
+                <el-option label="🤖 ≥ 65 分" :value="65"></el-option>
+                <el-option label="🤖 ≥ 60 分" :value="60"></el-option>
+              </el-select>
+              <el-select v-model="aiDiagnosisFilter" placeholder="AI诊断状态" style="width: 115px" @change="() => fetchJobs(false)">
+                <el-option label="全部诊断" value="all"></el-option>
+                <el-option label="已诊断" value="diagnosed"></el-option>
+                <el-option label="未诊断" value="undiagnosed"></el-option>
               </el-select>
               <el-select v-model="lifecycleFilter" placeholder="时效筛选" style="width: 140px" @change="() => fetchJobs(false)">
                 <el-option label="全部时效" value="all"></el-option>
@@ -65,27 +116,26 @@
                 <el-option label="⚠️ 常驻 (>60天)" value="stale_60d"></el-option>
               </el-select>
               <el-select v-model="sortBy" placeholder="排序方式" style="width: 155px" @change="() => fetchJobs(false)">
+                <el-option label="🤖 AI 评分从高到低" value="aiScoreDesc"></el-option>
                 <el-option label="🕒 最近变动" value="updatedAt"></el-option>
                 <el-option label="✨ 最新首发" value="publishTime"></el-option>
                 <el-option label="🔄 最新刷新" value="updateTime"></el-option>
                 <el-option label="📥 最新收录" value="firstSeen"></el-option>
-                <el-option label="🤖 AI 评分从高到低" value="aiScoreDesc"></el-option>
                 <el-option label="🤖 AI 评分从低到高" value="aiScoreAsc"></el-option>
                 <el-option label="💰 薪资从高到低" value="salaryDesc"></el-option>
                 <el-option label="💴 薪资从低到高" value="salaryAsc"></el-option>
               </el-select>
-              <el-select v-model="headhunterFilter" placeholder="招聘来源" style="width: 145px" @change="() => fetchJobs(false)">
-                <el-option label="全部来源" value="all"></el-option>
-                <el-option label="🏢 仅看直招" value="direct"></el-option>
-                <el-option label="🤝 仅看猎头/外包" value="headhunter"></el-option>
-              </el-select>
-              <el-radio-group v-model="statusFilter" size="small" @change="() => fetchJobs(false)">
-                <el-radio-button value="all">全部</el-radio-button>
-                <el-radio-button :value="JobStatus.NORMAL">常规</el-radio-button>
-              </el-radio-group>
+              <el-checkbox v-model="filterShowBlacklisted" @change="() => fetchJobs(false)">
+                显示拉黑
+              </el-checkbox>
+              <el-checkbox v-if="platformFilter === 'Boss直聘'" v-model="filterMissingBossDetail" @change="() => fetchJobs(false)">
+                未抓取详情
+              </el-checkbox>
+              <el-button size="small" text type="info" @click="resetAdvancedFilters">重置筛选</el-button>
             </div>
           </div>
           
+          <!-- 第二行：全选、当前视图说明、批量操作 -->
           <div class="toolbar-row bottom-row">
             <div class="filters-checkboxes">
               <el-checkbox 
@@ -95,18 +145,9 @@
               >
                 全选 <span v-if="selectedJobIds.length > 0">({{ selectedJobIds.length }}/{{ jobList.length }})</span>
               </el-checkbox>
-              <el-checkbox v-model="filterFavoritesOnly" @change="() => fetchJobs(false)">
-                <el-icon><Star /></el-icon> 只看收藏
-              </el-checkbox>
-              <el-checkbox v-model="filterShowHidden" @change="() => fetchJobs(false)">
-                <el-icon><Eye /></el-icon> 只看隐藏
-              </el-checkbox>
-              <el-checkbox v-model="filterShowBlacklisted" @change="() => fetchJobs(false)">
-                <el-icon><Ban /></el-icon> 显示拉黑
-              </el-checkbox>
-              <el-checkbox v-if="platformFilter === 'Boss直聘'" v-model="filterMissingBossDetail" @change="() => fetchJobs(false)">
-                未抓取详情
-              </el-checkbox>
+              <span class="view-tab-hint">
+                {{ currentViewTabInfo.desc }} · 共 <strong>{{ total }}</strong> 条
+              </span>
             </div>
             
             <div class="actions">
@@ -133,15 +174,15 @@
                 <el-icon><Loader2 class="is-loading" /></el-icon>&nbsp;取消诊断
               </el-button>
               
+              <el-button type="info" plain size="small" @click="openRefreshQueueModal">
+                <el-icon><RefreshCw /></el-icon>&nbsp;分批保鲜更新
+              </el-button>
+
               <el-button v-if="!batchOpening" type="warning" size="small" @click="handleBatchOpenUrls" :disabled="loading && !batchOpening && !batchAnalyzing">
                 <el-icon><ExternalLink /></el-icon>&nbsp;批量打开网页
               </el-button>
               <el-button v-else type="danger" size="small" @click="cancelBatchOpenUrls">
                 <el-icon><Loader2 class="is-loading" /></el-icon>&nbsp;取消打开
-              </el-button>
-              
-              <el-button type="primary" size="small" @click="() => fetchJobs(false)" :loading="loading">
-                刷新数据
               </el-button>
             </div>
           </div>
@@ -374,17 +415,124 @@
       </template>
     </el-dialog>
 
+    <!-- 分批静默保鲜更新弹窗 -->
+    <el-dialog
+      v-model="refreshModalVisible"
+      title="🔄 分批静默保鲜更新"
+      width="580px"
+      :close-on-click-modal="!refreshRunning"
+    >
+      <div class="refresh-modal-body">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 14px;"
+        >
+          <template #title>
+            按优先级每次只静默打开一小批原平台详情页，由浏览器扩展抓取最新状态并自动关闭（已在招则刷新同步时间，已下架则自动归档为失效）。今天更新过的会自动跳过，下次接着更新下一批。
+          </template>
+        </el-alert>
+
+        <div class="refresh-controls-grid">
+          <div class="refresh-control-item">
+            <span class="rc-label">更新范围</span>
+            <el-select v-model="refreshScope" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
+              <el-option label="🎯 高价值岗（收藏/跟进/AI≥65分）" value="high_value" />
+              <el-option label="📋 全部常规在招岗" value="all_normal" />
+            </el-select>
+          </div>
+          <div class="refresh-control-item">
+            <span class="rc-label">目标平台</span>
+            <el-select v-model="refreshPlatform" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
+              <el-option label="全部平台" value="all" />
+              <el-option label="Boss直聘" value="Boss直聘" />
+              <el-option label="前程无忧 (51job)" value="51job" />
+              <el-option label="智联招聘" value="智联" />
+              <el-option label="猎聘" value="猎聘" />
+            </el-select>
+          </div>
+          <div class="refresh-control-item">
+            <span class="rc-label">未同步天数</span>
+            <el-select v-model="refreshStaleDays" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
+              <el-option label="超过 3 天未更新" :value="3" />
+              <el-option label="超过 7 天未更新" :value="7" />
+              <el-option label="超过 14 天未更新" :value="14" />
+              <el-option label="超过 30 天未更新" :value="30" />
+            </el-select>
+          </div>
+          <div class="refresh-control-item">
+            <span class="rc-label">本批数量</span>
+            <el-select v-model="refreshLimit" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
+              <el-option label="10 条 / 批（最稳妥）" :value="10" />
+              <el-option label="20 条 / 批（推荐）" :value="20" />
+              <el-option label="30 条 / 批" :value="30" />
+            </el-select>
+          </div>
+        </div>
+
+        <div v-loading="refreshQueueLoading" class="refresh-queue-summary">
+          <div class="summary-stat">
+            <span>当前符合条件的待保鲜队列共 <strong>{{ refreshTotalPending }}</strong> 岗</span>
+            <span v-if="refreshQueueJobs.length > 0" style="color: #007aff;">
+              本批将更新前 <strong>{{ refreshQueueJobs.length }}</strong> 岗
+            </span>
+          </div>
+
+          <div v-if="refreshRunning || refreshDoneCount > 0" class="refresh-progress-box">
+            <el-progress
+              :percentage="refreshQueueJobs.length > 0 ? Math.round((refreshDoneCount / refreshQueueJobs.length) * 100) : 0"
+              :status="refreshRunning ? '' : 'success'"
+            />
+            <div class="progress-text">
+              <span v-if="refreshRunning">正在静默打开第 {{ refreshDoneCount + 1 }} / {{ refreshQueueJobs.length }} 岗：{{ refreshCurrentJobLabel }}</span>
+              <span v-else>本批已完成 {{ refreshDoneCount }} 岗的后台保鲜触发</span>
+            </div>
+          </div>
+
+          <div v-if="refreshQueueJobs.length > 0" class="refresh-preview-list">
+            <div v-for="(item, idx) in refreshQueueJobs" :key="item.id" class="refresh-preview-item">
+              <span class="rp-idx">{{ idx + 1 }}.</span>
+              <span class="rp-title">{{ item.title }}</span>
+              <span class="rp-company">{{ item.companyName }}</span>
+              <el-tag size="small" type="info">{{ item.platform }}</el-tag>
+              <el-tag v-if="item.isTracking" size="small" type="warning">收藏/跟进</el-tag>
+              <el-tag v-else-if="item.aiScore !== null" size="small" type="success">{{ item.aiScore }}分</el-tag>
+            </div>
+          </div>
+          <el-empty v-else-if="!refreshQueueLoading" description="太棒了！当前条件下暂无需要保鲜的过期风险岗位" :image-size="60" />
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button :disabled="refreshRunning" @click="refreshModalVisible = false">关闭</el-button>
+          <el-button
+            v-if="!refreshRunning"
+            type="primary"
+            :disabled="refreshQueueJobs.length === 0 || refreshQueueLoading"
+            @click="startBatchRefreshQueue"
+          >
+            🚀 开始本批更新 ({{ refreshQueueJobs.length }} 岗)
+          </el-button>
+          <el-button v-else type="danger" @click="stopBatchRefreshQueue">
+            ⏹ 停止更新
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
     <!-- 侧边抽屉：职位详情 -->
     <JobDetailDrawer ref="jobDetailDrawerRef" @status-changed="handleJobStatusChange" />
   </div>
 </template>
 
 <script setup>
-import { shallowRef, ref, computed, onMounted, onUnmounted, watch, inject } from 'vue'
+import { shallowRef, triggerRef, ref, computed, onMounted, onUnmounted, watch, inject } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { JobStatus } from '~/utils/enums'
-import { Star, Eye, Ban, ThumbsDown, Trash2, Calendar, Bot, ExternalLink, Loader2, Copy, UserCheck, Sparkles } from 'lucide-vue-next'
+import { Star, Eye, Ban, ThumbsDown, Trash2, Calendar, Bot, ExternalLink, Loader2, Copy, UserCheck, Sparkles, SlidersHorizontal, RefreshCw } from 'lucide-vue-next'
 import { 
   getJobTimeDiagnosis, 
   getJobTimeline, 
@@ -401,6 +549,95 @@ const batchAnalyzing = ref(false)
 const batchCancelled = ref(false)
 const batchOpening = ref(false)
 const batchOpenCancelled = ref(false)
+
+// 分批静默保鲜更新状态
+const refreshModalVisible = ref(false)
+const refreshScope = ref('high_value')
+const refreshPlatform = ref('all')
+const refreshStaleDays = ref(7)
+const refreshLimit = ref(20)
+const refreshQueueLoading = ref(false)
+const refreshTotalPending = ref(0)
+const refreshQueueJobs = ref([])
+const refreshRunning = ref(false)
+const refreshCancelled = ref(false)
+const refreshDoneCount = ref(0)
+const refreshCurrentJobLabel = ref('')
+
+const fetchRefreshQueue = async () => {
+  refreshQueueLoading.value = true
+  try {
+    const res = await $fetch('/api/jobs/refresh-queue', {
+      params: {
+        scope: refreshScope.value,
+        platform: refreshPlatform.value,
+        staleDays: refreshStaleDays.value,
+        limit: refreshLimit.value
+      }
+    })
+    if (res?.success && res.data) {
+      refreshTotalPending.value = res.data.totalPending || 0
+      refreshQueueJobs.value = res.data.jobs || []
+    }
+  } catch (e) {
+    console.error('Failed to fetch refresh queue:', e)
+    ElMessage.error('获取待保鲜队列失败')
+  } finally {
+    refreshQueueLoading.value = false
+  }
+}
+
+const openRefreshQueueModal = () => {
+  refreshDoneCount.value = 0
+  refreshCurrentJobLabel.value = ''
+  refreshModalVisible.value = true
+  fetchRefreshQueue()
+}
+
+const startBatchRefreshQueue = async () => {
+  if (refreshQueueJobs.value.length === 0) return
+  refreshRunning.value = true
+  refreshCancelled.value = false
+  refreshDoneCount.value = 0
+
+  for (const job of refreshQueueJobs.value) {
+    if (refreshCancelled.value) break
+    refreshCurrentJobLabel.value = `${job.companyName} - ${job.title}`
+    const originalUrl = job.jobUrl
+    if (originalUrl) {
+      const separator = originalUrl.includes('?') ? '&' : '?'
+      const closeDelay = Math.floor(Math.random() * (4500 - 2500 + 1)) + 2500
+      const autoCloseUrl = `${originalUrl}${separator}auto_close=1&close_delay=${closeDelay}`
+      window.postMessage({
+        action: 'OPEN_BACKGROUND_TAB',
+        url: autoCloseUrl,
+        closeDelay
+      }, window.location.origin)
+    }
+    refreshDoneCount.value++
+    if (refreshDoneCount.value < refreshQueueJobs.value.length && !refreshCancelled.value) {
+      const waitMs = Math.floor(Math.random() * (5000 - 3000 + 1)) + 3000
+      await new Promise(resolve => setTimeout(resolve, waitMs))
+    }
+  }
+
+  refreshRunning.value = false
+  if (refreshCancelled.value) {
+    ElMessage.info(`已停止保鲜更新，本次已触发 ${refreshDoneCount.value} 个岗位`)
+  } else {
+    ElMessage.success(`本批 ${refreshDoneCount.value} 个岗位已触发静默保鲜更新`)
+  }
+  // 稍等扩展回传完成后刷新队列与主列表
+  setTimeout(() => {
+    fetchRefreshQueue()
+    fetchJobs(false)
+  }, 2500)
+}
+
+const stopBatchRefreshQueue = () => {
+  refreshCancelled.value = true
+  ElMessage.warning('正在停止...')
+}
 
 const route = useRoute()
 const openCopilot = inject('openCopilot', null)
@@ -478,12 +715,42 @@ const pageSize = ref(20)
 const hasMore = ref(true)
 const total = ref(0)
 
+// 极简 Tab 分层状态
+const viewTabs = [
+  {
+    key: 'recommended',
+    label: '🎯 精选可投',
+    desc: '自动排除已失效、不合适、黑名单、僵尸岗及超30天未更新，仅看 AI 评分 ≥ 65 分'
+  },
+  {
+    key: 'active',
+    label: '🔥 近期有效',
+    desc: '近30天内仍在同步的常规在招岗位（含未诊断或低分岗位）'
+  },
+  {
+    key: 'favorites',
+    label: '⭐ 已收藏/跟进',
+    desc: '你收藏过或已在看板跟进中的岗位（永久保留）'
+  },
+  {
+    key: 'archived',
+    label: '📦 历史归档',
+    desc: '已失效、标记不合适、或超30天未更新的历史数据（保留供分析）'
+  }
+]
+const activeViewTab = ref('recommended')
+const showAdvancedFilters = ref(false)
+const tabCounts = ref({})
+const currentViewTabInfo = computed(() => viewTabs.find(t => t.key === activeViewTab.value) || viewTabs[0])
+
 const statusFilter = ref(JobStatus.NORMAL)
 const filterFavoritesOnly = ref(false)
 const filterShowHidden = ref(false)
 const filterShowBlacklisted = ref(false)
 const filterMissingBossDetail = ref(false)
 const headhunterFilter = ref('all')
+const hrActiveFilter = ref('all')
+const minAiScoreFilter = ref(65)
 
 const platformFilter = ref('all')
 const cityFilter = ref('all')
@@ -492,7 +759,52 @@ const keywordFilter = ref('')
 const aiDiagnosisFilter = ref('all')
 const salaryFilter = ref('all')
 const lifecycleFilter = ref('all')
-const sortBy = ref('updatedAt')
+const sortBy = ref('aiScoreDesc')
+
+const activeAdvancedFilterCount = computed(() => {
+  let count = 0
+  if (platformFilter.value !== 'all') count++
+  if (cityFilter.value !== 'all') count++
+  if (educationFilter.value !== 'all') count++
+  if (salaryFilter.value !== 'all') count++
+  if (headhunterFilter.value !== 'all') count++
+  if (hrActiveFilter.value !== 'all') count++
+  if (aiDiagnosisFilter.value !== 'all') count++
+  if (lifecycleFilter.value !== 'all') count++
+  if (filterShowBlacklisted.value) count++
+  if (filterMissingBossDetail.value) count++
+  const defaultMinScore = activeViewTab.value === 'recommended' ? 65 : 0
+  if (minAiScoreFilter.value !== defaultMinScore) count++
+  return count
+})
+
+const switchViewTab = (tabKey) => {
+  activeViewTab.value = tabKey
+  if (tabKey === 'recommended') {
+    minAiScoreFilter.value = 65
+    sortBy.value = 'aiScoreDesc'
+  } else {
+    minAiScoreFilter.value = 0
+    sortBy.value = 'updatedAt'
+  }
+  fetchJobs(false)
+}
+
+const resetAdvancedFilters = () => {
+  platformFilter.value = 'all'
+  cityFilter.value = 'all'
+  educationFilter.value = 'all'
+  salaryFilter.value = 'all'
+  headhunterFilter.value = 'all'
+  hrActiveFilter.value = 'all'
+  aiDiagnosisFilter.value = 'all'
+  lifecycleFilter.value = 'all'
+  filterShowBlacklisted.value = false
+  filterMissingBossDetail.value = false
+  minAiScoreFilter.value = activeViewTab.value === 'recommended' ? 65 : 0
+  sortBy.value = activeViewTab.value === 'recommended' ? 'aiScoreDesc' : 'updatedAt'
+  fetchJobs(false)
+}
 
 const jobDetailDrawerRef = ref(null)
 
@@ -519,12 +831,16 @@ const fetchJobs = async (isLoadMore = false) => {
     const params = new URLSearchParams({
       page: page.value,
       pageSize: pageSize.value,
+      viewTab: activeViewTab.value,
+      includeTabCounts: isLoadMore ? 'false' : 'true',
       status: statusFilter.value,
       filterFavoritesOnly: filterFavoritesOnly.value,
       filterShowHidden: filterShowHidden.value,
       filterShowBlacklisted: filterShowBlacklisted.value,
       filterMissingBossDetail: filterMissingBossDetail.value,
       headhunterFilter: headhunterFilter.value,
+      hrActiveFilter: hrActiveFilter.value,
+      minAiScore: minAiScoreFilter.value,
       platform: platformFilter.value,
       city: cityFilter.value,
       education: educationFilter.value,
@@ -536,6 +852,9 @@ const fetchJobs = async (isLoadMore = false) => {
     })
     const res = await $fetch(`/api/jobs?${params.toString()}`)
     if (res && res.success && Array.isArray(res.data)) {
+      if (res.tabCounts) {
+        tabCounts.value = res.tabCounts
+      }
       if (isLoadMore) {
         const existingIds = new Set(jobList.value.map(j => j.id || j.jobId))
         const newItems = res.data.filter(j => !existingIds.has(j.id || j.jobId))
@@ -629,7 +948,7 @@ const handleBatchAiDiagnosis = async () => {
   
   if (isSelectedMode) {
     const selectedPendingJobs = jobList.value.filter(
-      job => selectedJobIds.value.includes(job.jobId) && 
+      job => (selectedJobIds.value.includes(job.id) || selectedJobIds.value.includes(job.jobId)) && 
       (!job.aiResult || job.aiResult.score === null || job.aiResult.score === undefined)
     )
     
@@ -669,6 +988,7 @@ const handleBatchAiDiagnosis = async () => {
         })
         if (res && res.success && res.data) {
           job.aiResult = res.data
+          triggerRef(jobList)
           successCount++
         } else {
           failedJobIds.add(job.jobId)
@@ -779,12 +1099,15 @@ const handleBatchAiDiagnosis = async () => {
         const params = new URLSearchParams({
           page: '1',
           pageSize: String(pageSize.value),
+          viewTab: activeViewTab.value,
           status: statusFilter.value,
           filterFavoritesOnly: String(filterFavoritesOnly.value),
           filterShowHidden: String(filterShowHidden.value),
           filterShowBlacklisted: String(filterShowBlacklisted.value),
           filterMissingBossDetail: String(filterMissingBossDetail.value),
           headhunterFilter: headhunterFilter.value,
+          hrActiveFilter: hrActiveFilter.value,
+          minAiScore: String(minAiScoreFilter.value),
           platform: platformFilter.value,
           city: cityFilter.value,
           education: educationFilter.value,
@@ -936,7 +1259,7 @@ const handleBatchOpenUrls = async () => {
           action: 'OPEN_BACKGROUND_TAB', 
           url: autoCloseUrl,
           closeDelay
-        }, '*')
+        }, window.location.origin)
       }
       
       // 等待随机间隔后再打开下一个：1500ms ~ 3500ms（1.5 ~ 3.5 秒，时间不要太久且有随机抖动）
@@ -1183,6 +1506,7 @@ const handleAiDiagnosis = async (job) => {
     if (res && res.success && res.data) {
       ElMessage.success('AI诊断完成')
       job.aiResult = res.data
+      triggerRef(jobList)
     } else {
       ElMessage.error(res?.error || 'AI诊断失败')
     }
@@ -1373,6 +1697,7 @@ onUnmounted(() => {
   }
   batchCancelled.value = true
   batchOpenCancelled.value = true
+  refreshCancelled.value = true
 })
 </script>
 
@@ -1398,6 +1723,153 @@ onUnmounted(() => {
 }
 .toolbar-row.bottom-row {
   justify-content: space-between;
+}
+.top-tab-row {
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.view-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+.view-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.view-tab-btn:hover {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.6);
+}
+.view-tab-btn.is-active {
+  background: #ffffff;
+  color: #007aff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.tab-count {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.12);
+  color: #64748b;
+  font-weight: 600;
+}
+.view-tab-btn.is-active .tab-count {
+  background: rgba(0, 122, 255, 0.12);
+  color: #007aff;
+}
+.top-right-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.advanced-filters-panel {
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+}
+.view-tab-hint {
+  font-size: 12.5px;
+  color: #64748b;
+}
+.view-tab-hint strong {
+  color: #0f172a;
+}
+
+.refresh-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.refresh-control-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rc-label {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 500;
+}
+.refresh-queue-summary {
+  min-height: 100px;
+}
+.summary-stat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: #334155;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+.refresh-progress-box {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #eff6ff;
+  border-radius: 8px;
+}
+.progress-text {
+  font-size: 12.5px;
+  color: #1e40af;
+  margin-top: 6px;
+}
+.refresh-preview-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.refresh-preview-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  border-bottom: 1px dashed #f1f5f9;
+  font-size: 12.5px;
+}
+.refresh-preview-item:last-child {
+  border-bottom: none;
+}
+.rp-idx {
+  color: #94a3b8;
+  width: 22px;
+  flex-shrink: 0;
+}
+.rp-title {
+  font-weight: 600;
+  color: #0f172a;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-company {
+  color: #64748b;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .toolbar h2 {
   margin: 0;

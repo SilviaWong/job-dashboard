@@ -281,6 +281,8 @@ const getTypeTagType = (type) => {
   return 'primary'
 }
 
+import { toLocalDateTimeInput } from '~/utils/jobTimeUtils'
+
 const openAddDialog = () => {
   editingId.value = null
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
@@ -288,7 +290,7 @@ const openAddDialog = () => {
   form.value = {
     round: '一面',
     type: '视频',
-    time: tomorrow.toISOString().slice(0, 19),
+    time: toLocalDateTimeInput(tomorrow),
     note: '',
     debrief: '',
     syncJobStatus: true
@@ -301,7 +303,7 @@ const openEditDialog = (item) => {
   form.value = {
     round: item.round || '一面',
     type: item.type || '视频',
-    time: item.time ? new Date(item.time).toISOString().slice(0, 19) : '',
+    time: toLocalDateTimeInput(item.time),
     note: item.note || '',
     debrief: item.debrief || '',
     syncJobStatus: false

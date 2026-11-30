@@ -20,18 +20,54 @@ export default defineEventHandler(async (event) => {
   const salaryFilter = query.salaryFilter as string || 'all'
   const lifecycleFilter = query.lifecycleFilter as string || 'all'
   const hrActiveFilter = query.hrActiveFilter as string || 'all'
-  const sortBy = query.sortBy as string || 'updatedAt'
+  const viewTab = (query.viewTab as string) || ''
+  const minAiScoreParam = query.minAiScore !== undefined ? parseInt(query.minAiScore as string, 10) : NaN
+  const minAiScore = !Number.isNaN(minAiScoreParam)
+    ? minAiScoreParam
+    : (viewTab === 'recommended' ? 65 : 0)
+  const includeTabCounts = query.includeTabCounts === 'true'
+  const sortBy = (query.sortBy as string) || (viewTab === 'recommended' ? 'aiScoreDesc' : 'updatedAt')
 
-  const page = parseInt(query.page as string) || 1
-  const pageSize = parseInt(query.pageSize as string) || 20
+  const page = Math.max(1, parseInt(query.page as string, 10) || 1)
+  const pageSize = Math.min(200, Math.max(1, parseInt(query.pageSize as string, 10) || 20))
 
   try {
     let whereClause: any = {}
     let andConditions: any[] = []
+    const date30dAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
 
-    // Hidden & Status filter
-    if (filterShowHidden) {
-      // When showing hidden, we show both manually hidden (unsuitable) and expired jobs
+    // 极简 Tab 分层视图（优先于传统的 status/filterShowHidden 组合）
+    if (viewTab === 'recommended') {
+      whereClause.isHidden = false
+      whereClause.status = JobStatus.NORMAL
+      andConditions.push({ lastSeen: { gte: date30dAgo } })
+      andConditions.push({
+        OR: [
+          { hrActiveLevel: null },
+          { hrActiveLevel: { not: 'zombie' } }
+        ]
+      })
+    } else if (viewTab === 'active') {
+      whereClause.isHidden = false
+      whereClause.status = JobStatus.NORMAL
+      andConditions.push({ lastSeen: { gte: date30dAgo } })
+    } else if (viewTab === 'favorites') {
+      andConditions.push({
+        OR: [
+          { isFavorited: true },
+          { applyStatus: { notIn: ['none', ''] } }
+        ]
+      })
+    } else if (viewTab === 'archived') {
+      andConditions.push({
+        OR: [
+          { isHidden: true },
+          { status: JobStatus.EXPIRED },
+          { lastSeen: { lt: date30dAgo } }
+        ]
+      })
+    } else if (filterShowHidden) {
+      // Hidden & Status filter (legacy)
       andConditions.push({
         OR: [
           { isHidden: true },
@@ -184,12 +220,13 @@ export default defineEventHandler(async (event) => {
       })
     }
     
-    // AI Diagnosis filter & AI Score Sorting
+    // AI Diagnosis filter & AI Score Sorting / Threshold
     const aiDiagnosisFilter = query.aiDiagnosisFilter as string || 'all'
     const isAiScoreSort = sortBy === 'aiScoreDesc' || sortBy === 'aiScoreAsc'
+    const needAiResults = aiDiagnosisFilter !== 'all' || isAiScoreSort || minAiScore > 0
     let aiDiagnosedJobIdsSet = new Set<string>()
     let aiScoreMap = new Map<string, number>()
-    if (aiDiagnosisFilter !== 'all' || isAiScoreSort) {
+    if (needAiResults) {
       const aiResults = await prisma.aiJobResult.findMany({ select: { jobId: true, score: true } })
       aiDiagnosedJobIdsSet = new Set(aiResults.map(r => r.jobId))
       aiScoreMap = new Map(aiResults.map(r => [r.jobId, r.score ?? -1]))
@@ -318,8 +355,8 @@ export default defineEventHandler(async (event) => {
       }
     }
     
-    // 仅在勾选了依赖内存集合或 AI 评分排序的条件时采用轻量级两阶段查询；常规查询 100% 走纯数据库原生分页
-    if (aiDiagnosisFilter !== 'all' || filterMissingBossDetail || isAiScoreSort) {
+    // 仅在勾选了依赖内存集合或 AI 评分排序/门槛的条件时采用轻量级两阶段查询；常规查询 100% 走纯数据库原生分页
+    if (aiDiagnosisFilter !== 'all' || filterMissingBossDetail || isAiScoreSort || minAiScore > 0) {
       const allJobStubs = await prisma.job.findMany({
         where: whereClause,
         select: {
@@ -345,6 +382,12 @@ export default defineEventHandler(async (event) => {
         }
         if (aiDiagnosisFilter === 'undiagnosed' && aiDiagnosedJobIdsSet.has(job.jobId)) {
           return false
+        }
+
+        // Minimum AI Score Filter
+        if (minAiScore > 0) {
+          const score = aiScoreMap.get(job.jobId) ?? -1
+          if (score < minAiScore) return false
         }
         
         return true
@@ -551,11 +594,77 @@ export default defineEventHandler(async (event) => {
       }
     })
 
+    let tabCounts: Record<string, number> | undefined
+    if (includeTabCounts) {
+      const blacklistFilter = blacklistedSet.size > 0
+        ? {
+            companyName: { notIn: Array.from(blacklistedSet) },
+            AND: [
+              { OR: [{ companyFullName: null }, { companyFullName: { notIn: Array.from(blacklistedSet) } }] },
+              { OR: [{ clientCompanyName: null }, { clientCompanyName: { notIn: Array.from(blacklistedSet) } }] }
+            ]
+          }
+        : {}
+
+      const [activeCount, favoritesCount, archivedCount, recommendedCandidates] = await Promise.all([
+        prisma.job.count({
+          where: {
+            isHidden: false,
+            status: JobStatus.NORMAL,
+            lastSeen: { gte: date30dAgo },
+            ...blacklistFilter
+          }
+        }),
+        prisma.job.count({
+          where: {
+            OR: [{ isFavorited: true }, { applyStatus: { notIn: ['none', ''] } }]
+          }
+        }),
+        prisma.job.count({
+          where: {
+            OR: [
+              { isHidden: true },
+              { status: JobStatus.EXPIRED },
+              { lastSeen: { lt: date30dAgo } }
+            ]
+          }
+        }),
+        prisma.job.findMany({
+          where: {
+            isHidden: false,
+            status: JobStatus.NORMAL,
+            lastSeen: { gte: date30dAgo },
+            OR: [{ hrActiveLevel: null }, { hrActiveLevel: { not: 'zombie' } }],
+            ...blacklistFilter
+          },
+          select: { jobId: true }
+        })
+      ])
+
+      const candidateIds = recommendedCandidates.map(c => c.jobId)
+      const recommendedCount = candidateIds.length > 0
+        ? await prisma.aiJobResult.count({
+            where: {
+              jobId: { in: candidateIds },
+              score: { gte: 65 }
+            }
+          })
+        : 0
+
+      tabCounts = {
+        recommended: recommendedCount,
+        active: activeCount,
+        favorites: favoritesCount,
+        archived: archivedCount
+      }
+    }
+
     return {
       success: true,
       data: mergedJobs,
       total: totalJobs,
-      hasMore: (page * pageSize) < totalJobs
+      hasMore: (page * pageSize) < totalJobs,
+      ...(tabCounts ? { tabCounts } : {})
     }
   } catch (error: any) {
     return { success: false, error: error.message }

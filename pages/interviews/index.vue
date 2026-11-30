@@ -551,6 +551,8 @@ const getTypeIcon = (type) => {
   if (type === '现场') return MapPin
   return Video
 }
+import { toLocalDateTimeInput } from '~/utils/jobTimeUtils'
+
 const openCreateDialog = () => {
   editingId.value = null
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
@@ -559,7 +561,7 @@ const openCreateDialog = () => {
     jobId: '',
     round: '一面',
     type: '视频',
-    time: tomorrow.toISOString().slice(0, 19),
+    time: toLocalDateTimeInput(tomorrow),
     note: '',
     debrief: '',
     syncJobStatus: true
@@ -574,7 +576,7 @@ const openEditDialog = (item) => {
     jobId: item.jobId,
     round: item.round || '一面',
     type: item.type || '视频',
-    time: item.time ? new Date(item.time).toISOString().slice(0, 19) : '',
+    time: toLocalDateTimeInput(item.time),
     note: item.note || '',
     debrief: item.debrief || '',
     syncJobStatus: false

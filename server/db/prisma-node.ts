@@ -1,9 +1,12 @@
 import { PrismaClient } from '@prisma/client'
 
-let _prismaLocal: PrismaClient | null = null
+const globalForPrisma = globalThis as unknown as {
+  __jobDashboardPrisma?: PrismaClient
+}
 
 export function getPrisma(event?: any): PrismaClient {
-  if (_prismaLocal) return _prismaLocal
-  _prismaLocal = new PrismaClient()
-  return _prismaLocal
+  if (!globalForPrisma.__jobDashboardPrisma) {
+    globalForPrisma.__jobDashboardPrisma = new PrismaClient()
+  }
+  return globalForPrisma.__jobDashboardPrisma
 }

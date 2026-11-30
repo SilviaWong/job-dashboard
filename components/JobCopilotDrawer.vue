@@ -368,16 +368,9 @@ const clearHistory = () => {
   ElMessage.success('已清空会话记录')
 }
 
-const formatMessageContent = (content) => {
-  if (!content) return ''
-  // 简易 Markdown 排版转换 (换行、加粗、列表)
-  let text = content
-    .replace(/\n\n/g, '<br/><br/>')
-    .replace(/\n/g, '<br/>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
-  return text
-}
+import { formatSafeChatMarkdown } from '~/utils/safeMarkdown'
+
+const formatMessageContent = (content) => formatSafeChatMarkdown(content)
 
 const copyText = (text) => {
   if (!text) return
@@ -391,7 +384,7 @@ const handleOpenJob = (jobId) => {
 
 const handleQuickStatus = async (jobId, status) => {
   try {
-    await $fetch(`/api/jobs/${jobId}`, {
+    await $fetch(`/api/jobs/${jobId}/status`, {
       method: 'PUT',
       body: { status }
     })

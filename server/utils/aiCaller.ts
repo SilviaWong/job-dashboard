@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { extractAiResponseText } from './aiResponseParser'
+import { fetchWithTimeout } from './aiSecurity'
 
 export type AiRequestMode = 'openai' | 'gemini' | 'claude' | 'auto'
 
@@ -134,11 +135,11 @@ export async function callAI(systemPrompt: string, userPrompt: string, event: an
   // 2. Resolve request params based on mode
   const { finalUrl, headers, reqBody } = resolveAiRequest(activeProfile, systemPrompt, userPrompt)
 
-  const response = await fetch(finalUrl, {
+  const response = await fetchWithTimeout(finalUrl, {
     method: 'POST',
     headers: headers,
     body: JSON.stringify(reqBody)
-  })
+  }, 60000)
 
   if (!response.ok) {
     const errorText = await response.text()
