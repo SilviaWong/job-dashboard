@@ -5,11 +5,15 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:3000'
 ]
 
+function getRuntimeEnv(event: any, key: string): string {
+  const cfVal = event?.context?.cloudflare?.env?.[key]
+  if (typeof cfVal === 'string' && cfVal) return cfVal
+  const nodeEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+  return nodeEnv?.[key] || ''
+}
+
 function getAllowedOrigins(event: any): Set<string> {
-  const envOrigins =
-    event?.context?.cloudflare?.env?.ALLOWED_ORIGINS ||
-    (typeof process !== 'undefined' ? process.env?.ALLOWED_ORIGINS : '') ||
-    ''
+  const envOrigins = getRuntimeEnv(event, 'ALLOWED_ORIGINS')
   const extra = String(envOrigins)
     .split(',')
     .map((s) => s.trim())
@@ -41,10 +45,7 @@ export default defineEventHandler((event) => {
   }
 
   // 可选公网部署鉴权：当配置了 API_ACCESS_TOKEN（例如 Cloudflare Pages 环境变量）时强制校验
-  const requiredToken =
-    event?.context?.cloudflare?.env?.API_ACCESS_TOKEN ||
-    (typeof process !== 'undefined' ? process.env?.API_ACCESS_TOKEN : '') ||
-    ''
+  const requiredToken = getRuntimeEnv(event, 'API_ACCESS_TOKEN')
   if (requiredToken) {
     const authHeader = getHeader(event, 'authorization') || ''
     const tokenHeader = getHeader(event, 'x-api-token') || ''

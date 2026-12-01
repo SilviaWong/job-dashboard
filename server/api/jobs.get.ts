@@ -209,15 +209,17 @@ export default defineEventHandler(async (event) => {
 
     // 薪资范围过滤 (直接走数据库原生数值索引，无需全表扫入内存跑正则)
     if (salaryFilter !== 'all') {
-      const [fMinStr, fMaxStr] = salaryFilter.split('-')
+      const [fMinStr = '', fMaxStr = ''] = salaryFilter.split('-')
       const fMin = parseFloat(fMinStr)
       const fMax = fMaxStr ? parseFloat(fMaxStr) : 999
-      andConditions.push({
-        salaryAvg: {
-          gte: fMin,
-          lte: fMax
-        }
-      })
+      if (!Number.isNaN(fMin) && !Number.isNaN(fMax)) {
+        andConditions.push({
+          salaryAvg: {
+            gte: fMin,
+            lte: fMax
+          }
+        })
+      }
     }
     
     // AI Diagnosis filter & AI Score Sorting / Threshold
