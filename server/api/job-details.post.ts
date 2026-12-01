@@ -41,8 +41,11 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    const successCount = results.filter(r => r.status === 'fulfilled').length
+    const fulfilled = results.filter(r => r.status === 'fulfilled')
+    const successCount = fulfilled.length
     const failures = results.filter(r => r.status === 'rejected')
+    const expiredCount = fulfilled.filter((r: any) => Boolean(r.value?.isExpired)).length
+    const activeCount = fulfilled.filter((r: any) => r.value && !r.value.isExpired).length
 
     if (failures.length > 0) {
       console.error('Job Detail Sync failures:', failures.map(f => f.reason))
@@ -50,7 +53,14 @@ export default defineEventHandler(async (event) => {
 
     return {
       success: true,
-      message: `Successfully processed ${successCount} out of ${body.length} job details.`
+      message: `Successfully processed ${successCount} out of ${body.length} job details.`,
+      stats: {
+        total: body.length,
+        succeeded: successCount,
+        failed: failures.length,
+        activeCount,
+        expiredCount
+      }
     }
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) }

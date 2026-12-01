@@ -110,8 +110,16 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
     select: { id: true, isHeadhunter: true }
   })
 
+  const isExpired = isInvalidPage || jobStatus === '职位已关闭' || jobStatus === '职位已失效' || jobStatus === '职位已下线' || jobStatus === '停止招聘'
+
   const jobUpdateData: any = {
-    updatedAt: updatedAt
+    updatedAt: updatedAt,
+    lastCheckedAt: updatedAt
+  }
+  if (!isExpired) {
+    jobUpdateData.lastSeen = updatedAt
+  } else {
+    jobUpdateData.status = JobStatus.EXPIRED
   }
   if (companyFullName && !existingTargetJob?.isHeadhunter) {
     jobUpdateData.companyFullName = companyFullName
@@ -120,23 +128,10 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
   if (publishTime) jobUpdateData.platformPublishTime = String(publishTime).trim()
   if (detailExperience) jobUpdateData.experience = String(detailExperience).trim()
 
-  if (Object.keys(jobUpdateData).length > 1) {
-    await prisma.job.updateMany({
-      where: { jobId: String(jobId), platform: 'Boss直聘' },
-      data: jobUpdateData
-    })
-  }
-
-  // 4.2 若职位已关闭或失效，同步更新 Job 表状态为 EXPIRED (已失效)
-  if (isInvalidPage || jobStatus === '职位已关闭' || jobStatus === '职位已失效') {
-    await prisma.job.updateMany({
-      where: { jobId: String(jobId), platform: 'Boss直聘' },
-      data: {
-        status: JobStatus.EXPIRED,
-        updatedAt: updatedAt
-      }
-    })
-  }
+  await prisma.job.updateMany({
+    where: { jobId: String(jobId), platform: 'Boss直聘' },
+    data: jobUpdateData
+  })
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
   if (detail['职位描述']) {
@@ -181,6 +176,9 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
     }
   }
 
-  return result
+  return {
+    ...result,
+    isExpired
+  }
 }
 

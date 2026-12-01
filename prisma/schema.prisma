@@ -36,8 +36,9 @@ model Job {
   updatedAt    DateTime @updatedAt
   
   // 职位生命周期与变动追踪
-  firstSeen           DateTime @default(now())
-  lastSeen            DateTime @default(now())
+  firstSeen           DateTime  @default(now())
+  lastSeen            DateTime  @default(now())
+  lastCheckedAt       DateTime? // 最近一次详情页保鲜/核验时间（用于全量环形循环更新游标）
   descHash            String?
   platformPublishTime String?  // 源站官方职位首次发布时间（如：2026-08-20、08月20日）
   platformUpdateTime  String?  // 源站官方职位最后刷新/更新时间（如：刚刚刷新、2026-08-25）
@@ -102,6 +103,7 @@ model Job {
   @@index([cityCode])
   @@index([salaryAvg])
   @@index([updatedAt])
+  @@index([platform, lastCheckedAt])
 }
 
 // 阶段一新增：职位冷数据附表 (存储大文本与原始抓取快照，保持 Job 主表轻量)

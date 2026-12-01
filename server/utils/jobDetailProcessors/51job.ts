@@ -120,8 +120,22 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
   const updateTime = detail['页面更新时间'] || detailJobInfo.updateDateTime || publishTime || ''
   const detailExperience = detail['工作经验'] || detailJobInfo.workYearString || ''
 
+  const isExpired =
+    isInvalidPage ||
+    jobStatus === '职位已关闭' ||
+    jobStatus === '职位已失效' ||
+    jobStatus === '职位已下线' ||
+    jobStatus === '暂停招聘' ||
+    jobStatus === '职位已下架'
+
   const jobUpdateData: any = {
-    updatedAt: updatedAt
+    updatedAt: updatedAt,
+    lastCheckedAt: updatedAt
+  }
+  if (!isExpired) {
+    jobUpdateData.lastSeen = updatedAt
+  } else {
+    jobUpdateData.status = JobStatus.EXPIRED
   }
   if (companyFullName) jobUpdateData.companyFullName = companyFullName
   if (encryCompanyId) jobUpdateData.companyId = String(encryCompanyId)
@@ -133,24 +147,6 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
     where: { jobId: String(jobId), platform: standardizedPlatform },
     data: jobUpdateData
   })
-
-  // 4.2 若职位已关闭或失效，同步更新 Job 表状态为 EXPIRED (已失效)
-  if (
-    isInvalidPage ||
-    jobStatus === '职位已关闭' ||
-    jobStatus === '职位已失效' ||
-    jobStatus === '职位已下线' ||
-    jobStatus === '暂停招聘' ||
-    jobStatus === '职位已下架'
-  ) {
-    await prisma.job.updateMany({
-      where: { jobId: String(jobId), platform: standardizedPlatform },
-      data: {
-        status: JobStatus.EXPIRED,
-        updatedAt: updatedAt
-      }
-    })
-  }
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
   const rawJobDesc = detail['职位描述'] || detail.jobDescribe || detailJobInfo.jobDescribe || ''
@@ -199,5 +195,8 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
     }
   }
 
-  return result
+  return {
+    ...result,
+    isExpired
+  }
 }

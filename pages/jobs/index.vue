@@ -174,8 +174,8 @@
                 <el-icon><Loader2 class="is-loading" /></el-icon>&nbsp;取消诊断
               </el-button>
               
-              <el-button type="info" plain size="small" @click="openRefreshQueueModal">
-                <el-icon><RefreshCw /></el-icon>&nbsp;分批保鲜更新
+              <el-button :type="refreshRunning ? 'primary' : 'info'" plain size="small" @click="openRefreshQueueModal">
+                <el-icon><RefreshCw :class="{ 'is-loading': refreshRunning }" /></el-icon>&nbsp;{{ refreshRunning ? `循环更新中 (${refreshDoneCount})` : '全量循环更新' }}
               </el-button>
 
               <el-button v-if="!batchOpening" type="warning" size="small" @click="handleBatchOpenUrls" :disabled="loading && !batchOpening && !batchAnalyzing">
@@ -415,109 +415,320 @@
       </template>
     </el-dialog>
 
-    <!-- 分批静默保鲜更新弹窗 -->
+    <!-- 全量循环保鲜更新控制台 -->
     <el-dialog
       v-model="refreshModalVisible"
-      title="🔄 分批静默保鲜更新"
-      width="580px"
+      title="🔄 全量循环保鲜更新控制台"
+      width="680px"
       :close-on-click-modal="!refreshRunning"
     >
       <div class="refresh-modal-body">
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 14px;"
-        >
-          <template #title>
-            按优先级每次只静默打开一小批原平台详情页，由浏览器扩展抓取最新状态并自动关闭（已在招则刷新同步时间，已下架则自动归档为失效）。今天更新过的会自动跳过，下次接着更新下一批。
-          </template>
-        </el-alert>
+        <el-tabs v-model="refreshModalTab" @tab-change="handleRefreshTabChange">
+          <!-- Tab 1: 手动循环更新（清存量主力） -->
+          <el-tab-pane label="🎯 手动循环更新（清存量主力）" name="manual">
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px;"
+            >
+              <template #title>
+                按平台全量轮转常规在招岗（从未核验优先 → 最久未核验优先）。开启后由浏览器扩展后台静默抓取并自动关闭页面，在招刷新时间、已下架自动归档；随时可点「停止」，下次自动从断点接着跑，遇风控自动暂停。
+              </template>
+            </el-alert>
 
-        <div class="refresh-controls-grid">
-          <div class="refresh-control-item">
-            <span class="rc-label">更新范围</span>
-            <el-select v-model="refreshScope" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
-              <el-option label="🎯 高价值岗（收藏/跟进/AI≥65分）" value="high_value" />
-              <el-option label="📋 全部常规在招岗" value="all_normal" />
-            </el-select>
-          </div>
-          <div class="refresh-control-item">
-            <span class="rc-label">目标平台</span>
-            <el-select v-model="refreshPlatform" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
-              <el-option label="全部平台" value="all" />
-              <el-option label="Boss直聘" value="Boss直聘" />
-              <el-option label="前程无忧 (51job)" value="51job" />
-              <el-option label="智联招聘" value="智联" />
-              <el-option label="猎聘" value="猎聘" />
-            </el-select>
-          </div>
-          <div class="refresh-control-item">
-            <span class="rc-label">未同步天数</span>
-            <el-select v-model="refreshStaleDays" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
-              <el-option label="超过 3 天未更新" :value="3" />
-              <el-option label="超过 7 天未更新" :value="7" />
-              <el-option label="超过 14 天未更新" :value="14" />
-              <el-option label="超过 30 天未更新" :value="30" />
-            </el-select>
-          </div>
-          <div class="refresh-control-item">
-            <span class="rc-label">本批数量</span>
-            <el-select v-model="refreshLimit" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
-              <el-option label="10 条 / 批（最稳妥）" :value="10" />
-              <el-option label="20 条 / 批（推荐）" :value="20" />
-              <el-option label="30 条 / 批" :value="30" />
-            </el-select>
-          </div>
-        </div>
-
-        <div v-loading="refreshQueueLoading" class="refresh-queue-summary">
-          <div class="summary-stat">
-            <span>当前符合条件的待保鲜队列共 <strong>{{ refreshTotalPending }}</strong> 岗</span>
-            <span v-if="refreshQueueJobs.length > 0" style="color: #007aff;">
-              本批将更新前 <strong>{{ refreshQueueJobs.length }}</strong> 岗
-            </span>
-          </div>
-
-          <div v-if="refreshRunning || refreshDoneCount > 0" class="refresh-progress-box">
-            <el-progress
-              :percentage="refreshQueueJobs.length > 0 ? Math.round((refreshDoneCount / refreshQueueJobs.length) * 100) : 0"
-              :status="refreshRunning ? '' : 'success'"
-            />
-            <div class="progress-text">
-              <span v-if="refreshRunning">正在静默打开第 {{ refreshDoneCount + 1 }} / {{ refreshQueueJobs.length }} 岗：{{ refreshCurrentJobLabel }}</span>
-              <span v-else>本批已完成 {{ refreshDoneCount }} 岗的后台保鲜触发</span>
+            <div class="refresh-controls-grid">
+              <div class="refresh-control-item">
+                <span class="rc-label">目标平台</span>
+                <el-select v-model="refreshPlatform" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
+                  <el-option label="Boss直聘" value="Boss直聘" />
+                  <el-option label="猎聘" value="猎聘" />
+                  <el-option label="智联招聘" value="智联" />
+                  <el-option label="前程无忧 (51job)" value="51job" />
+                  <el-option label="全部平台交替轮转" value="all" />
+                </el-select>
+              </div>
+              <div class="refresh-control-item">
+                <span class="rc-label">循环周期</span>
+                <el-select v-model="refreshCycleDays" size="small" style="width: 100%;" :disabled="refreshRunning" @change="fetchRefreshQueue">
+                  <el-option label="7 天一轮（推荐）" :value="7" />
+                  <el-option label="14 天一轮" :value="14" />
+                  <el-option label="30 天一轮" :value="30" />
+                  <el-option label="不限天数（强制全量重跑）" :value="0" />
+                </el-select>
+              </div>
+              <div class="refresh-control-item">
+                <span class="rc-label">运行方式</span>
+                <el-select v-model="refreshRunMode" size="small" style="width: 100%;" :disabled="refreshRunning">
+                  <el-option label="♾️ 持续运行（手动点停 / 遇风控自动停）" value="continuous" />
+                  <el-option label="限量 20 岗后停止" value="20" />
+                  <el-option label="限量 50 岗后停止" value="50" />
+                  <el-option label="限量 100 岗后停止" value="100" />
+                </el-select>
+              </div>
+              <div class="refresh-control-item">
+                <span class="rc-label">打开间隔（防风控节奏）</span>
+                <el-select v-model="refreshSpeedPreset" size="small" style="width: 100%;" :disabled="refreshRunning">
+                  <el-option label="常规节奏（2.5 ~ 4.5 秒/岗）" value="normal" />
+                  <el-option label="稳妥节奏（4.0 ~ 7.0 秒/岗，推荐）" value="safe" />
+                  <el-option label="保守节奏（6.0 ~ 10.0 秒/岗）" value="conservative" />
+                </el-select>
+              </div>
             </div>
-          </div>
 
-          <div v-if="refreshQueueJobs.length > 0" class="refresh-preview-list">
-            <div v-for="(item, idx) in refreshQueueJobs" :key="item.id" class="refresh-preview-item">
-              <span class="rp-idx">{{ idx + 1 }}.</span>
-              <span class="rp-title">{{ item.title }}</span>
-              <span class="rp-company">{{ item.companyName }}</span>
-              <el-tag size="small" type="info">{{ item.platform }}</el-tag>
-              <el-tag v-if="item.isTracking" size="small" type="warning">收藏/跟进</el-tag>
-              <el-tag v-else-if="item.aiScore !== null" size="small" type="success">{{ item.aiScore }}分</el-tag>
+            <div v-loading="refreshQueueLoading" class="refresh-queue-summary">
+              <!-- 本轮覆盖进度看板 -->
+              <div class="cycle-stats-grid">
+                <div class="cycle-stat-card">
+                  <span class="cs-label">全量在招</span>
+                  <span class="cs-value">{{ refreshStats.totalActive }}</span>
+                </div>
+                <div class="cycle-stat-card">
+                  <span class="cs-label">本轮已核验</span>
+                  <span class="cs-value is-primary">{{ refreshStats.checkedInCycle }}</span>
+                </div>
+                <div class="cycle-stat-card">
+                  <span class="cs-label">本轮剩余</span>
+                  <span class="cs-value is-warning">{{ refreshStats.remainingInCycle }}</span>
+                </div>
+                <div class="cycle-stat-card">
+                  <span class="cs-label">从未核验</span>
+                  <span class="cs-value">{{ refreshStats.neverChecked }}</span>
+                </div>
+                <div class="cycle-stat-card">
+                  <span class="cs-label">今日已核验</span>
+                  <span class="cs-value is-success">{{ refreshStats.checkedToday }}</span>
+                </div>
+                <div class="cycle-stat-card">
+                  <span class="cs-label">今日已下架</span>
+                  <span class="cs-value is-danger">{{ refreshStats.expiredToday }}</span>
+                </div>
+              </div>
+
+              <div v-if="refreshCycleDays > 0" class="cycle-progress-bar-wrap">
+                <div class="cpb-header">
+                  <span>本轮（{{ refreshCycleDays }}天）全量核验进度</span>
+                  <strong>{{ cycleCompletionPercent }}%（{{ refreshStats.checkedInCycle }} / {{ refreshStats.totalActive }}）</strong>
+                </div>
+                <el-progress :percentage="cycleCompletionPercent" :stroke-width="8" :show-text="false" />
+              </div>
+
+              <!-- 风控熔断提醒 -->
+              <el-alert
+                v-if="refreshRiskPaused"
+                type="error"
+                show-icon
+                :closable="true"
+                style="margin-bottom: 10px;"
+                @close="refreshRiskPaused = false"
+              >
+                <template #title>
+                  🚨 检测到平台风控，已自动暂停：{{ refreshRiskMessage }}（请在原平台完成验证后继续）
+                </template>
+              </el-alert>
+
+              <!-- 本次运行实时看板 -->
+              <div v-if="refreshRunning || refreshDoneCount > 0" class="refresh-progress-box">
+                <el-progress
+                  v-if="refreshRunMode !== 'continuous'"
+                  :percentage="refreshRunTargetCount > 0 ? Math.min(100, Math.round((refreshDoneCount / refreshRunTargetCount) * 100)) : 0"
+                  :status="refreshRunning ? '' : (refreshRiskPaused ? 'exception' : 'success')"
+                />
+                <div class="progress-text">
+                  <span v-if="refreshRunning">
+                    ⏳ 正在静默打开第 <strong>{{ refreshDoneCount + 1 }}</strong> 岗：{{ refreshCurrentJobLabel }}
+                  </span>
+                  <span v-else>
+                    {{ refreshRiskPaused ? '⚠️ 因触发风控已自动暂停' : '✅ 本次更新已结束' }}，共触发 <strong>{{ refreshDoneCount }}</strong> 岗
+                  </span>
+                </div>
+                <div class="live-sync-counters">
+                  <el-tag size="small" type="info">本次已触发 {{ refreshDoneCount }}</el-tag>
+                  <el-tag size="small" type="success">实时回传在招 {{ refreshLiveActiveCount }}</el-tag>
+                  <el-tag size="small" type="danger">实时发现下架 {{ refreshLiveExpiredCount }}</el-tag>
+                </div>
+              </div>
+
+              <!-- 下一批待更新队列预览 -->
+              <div v-if="refreshQueueJobs.length > 0" class="refresh-preview-wrap">
+                <div class="rp-header">即将轮转的下一批队列（预览前 {{ refreshQueueJobs.length }} 岗）</div>
+                <div class="refresh-preview-list">
+                  <div v-for="(item, idx) in refreshQueueJobs" :key="item.id" class="refresh-preview-item">
+                    <span class="rp-idx">{{ idx + 1 }}.</span>
+                    <span class="rp-title">{{ item.title }}</span>
+                    <span class="rp-company">{{ item.companyName }}</span>
+                    <el-tag size="small" :type="getPlatformType(item.platform)">{{ item.platform }}</el-tag>
+                    <el-tag size="small" :type="item.lastCheckedAt ? 'info' : 'warning'">
+                      {{ formatLastCheckedLabel(item.lastCheckedAt) }}
+                    </el-tag>
+                  </div>
+                </div>
+              </div>
+              <el-empty v-else-if="!refreshQueueLoading" description="太棒了！当前平台在本轮周期内已全部核验完成" :image-size="60" />
             </div>
-          </div>
-          <el-empty v-else-if="!refreshQueueLoading" description="太棒了！当前条件下暂无需要保鲜的过期风险岗位" :image-size="60" />
-        </div>
+          </el-tab-pane>
+
+          <!-- Tab 2: 后台定时自动循环 -->
+          <el-tab-pane label="⏰ 后台定时自动循环" name="auto">
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px;"
+            >
+              <template #title>
+                建议先用「手动循环更新」跑完存量数据，再开启此处开关。开启后由浏览器扩展后台定时唤醒，共用同一套环形游标静默抽检，关闭本网页也能继续运行；命中风控时自动对单平台熔断并弹出桌面通知。
+              </template>
+            </el-alert>
+
+            <el-alert
+              v-if="!autoCycleExtConnected && !autoCycleLoading"
+              type="warning"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px;"
+            >
+              <template #title>
+                未检测到浏览器扩展后台响应。请先在 chrome://extensions 重载扩展，并按 F5 刷新当前页面。
+              </template>
+              <div style="margin-top: 6px;">
+                <el-button size="small" type="warning" plain @click="fetchAutoCycleState">重新检测扩展连接</el-button>
+              </div>
+            </el-alert>
+
+            <div v-loading="autoCycleLoading" class="auto-cycle-panel">
+              <div class="auto-cycle-switch-row">
+                <div>
+                  <div class="ac-title">启用后台定时全量循环</div>
+                  <div class="ac-sub">默认关闭，存量清理完毕后按需开启</div>
+                </div>
+                <el-switch
+                  v-model="autoCycleConfig.enabled"
+                  active-text="已开启"
+                  inactive-text="已关闭"
+                  :disabled="!autoCycleExtConnected"
+                />
+              </div>
+
+              <div class="auto-cycle-field">
+                <span class="rc-label">参与轮转的平台（多平台将自动交替执行）</span>
+                <el-checkbox-group v-model="autoCycleConfig.platforms" :disabled="!autoCycleExtConnected" style="margin-top: 6px;">
+                  <el-checkbox label="Boss直聘">Boss直聘</el-checkbox>
+                  <el-checkbox label="猎聘">猎聘</el-checkbox>
+                  <el-checkbox label="智联">智联招聘</el-checkbox>
+                  <el-checkbox label="51job">前程无忧 (51job)</el-checkbox>
+                </el-checkbox-group>
+              </div>
+
+              <div class="refresh-controls-grid" style="margin-top: 12px;">
+                <div class="refresh-control-item">
+                  <span class="rc-label">定时唤醒间隔</span>
+                  <el-select v-model="autoCycleConfig.intervalMinutes" size="small" style="width: 100%;" :disabled="!autoCycleExtConnected">
+                    <el-option label="每 15 分钟一次" :value="15" />
+                    <el-option label="每 30 分钟一次（推荐）" :value="30" />
+                    <el-option label="每 60 分钟一次" :value="60" />
+                    <el-option label="每 120 分钟一次" :value="120" />
+                  </el-select>
+                </div>
+                <div class="refresh-control-item">
+                  <span class="rc-label">每次核验条数</span>
+                  <el-select v-model="autoCycleConfig.batchSize" size="small" style="width: 100%;" :disabled="!autoCycleExtConnected">
+                    <el-option label="1 岗 / 次（最隐蔽）" :value="1" />
+                    <el-option label="2 岗 / 次" :value="2" />
+                    <el-option label="3 岗 / 次（推荐）" :value="3" />
+                    <el-option label="5 岗 / 次" :value="5" />
+                  </el-select>
+                </div>
+                <div class="refresh-control-item">
+                  <span class="rc-label">循环周期</span>
+                  <el-select v-model="autoCycleConfig.cycleDays" size="small" style="width: 100%;" :disabled="!autoCycleExtConnected">
+                    <el-option label="7 天一轮" :value="7" />
+                    <el-option label="14 天一轮" :value="14" />
+                    <el-option label="30 天一轮" :value="30" />
+                  </el-select>
+                </div>
+                <div class="refresh-control-item">
+                  <span class="rc-label">允许运行时段</span>
+                  <div class="hour-range-row">
+                    <el-select v-model="autoCycleConfig.activeStartHour" size="small" style="width: 46%;" :disabled="!autoCycleExtConnected">
+                      <el-option v-for="h in 24" :key="'s' + (h - 1)" :label="`${h - 1}:00`" :value="h - 1" />
+                    </el-select>
+                    <span>~</span>
+                    <el-select v-model="autoCycleConfig.activeEndHour" size="small" style="width: 46%;" :disabled="!autoCycleExtConnected">
+                      <el-option v-for="h in 24" :key="'e' + (h - 1)" :label="`${h - 1}:59`" :value="h - 1" />
+                    </el-select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="auto-cycle-actions">
+                <el-button type="primary" size="small" :loading="autoCycleSaving" :disabled="!autoCycleExtConnected" @click="saveAutoCycleConfig">
+                  💾 保存配置并生效
+                </el-button>
+                <el-button type="success" plain size="small" :loading="autoCycleRunningNow" :disabled="!autoCycleExtConnected" @click="triggerAutoCycleRunNow">
+                  ▶ 立即试跑一次
+                </el-button>
+                <el-button size="small" plain :disabled="!autoCycleExtConnected" @click="fetchAutoCycleState">
+                  🔄 刷新状态
+                </el-button>
+              </div>
+
+              <!-- 单平台风控熔断状态 -->
+              <div v-if="pausedPlatformEntries.length > 0" class="paused-platforms-box">
+                <div class="pp-title">🚨 以下平台因风控已熔断暂停（不影响其他平台）：</div>
+                <div v-for="[plat, info] in pausedPlatformEntries" :key="plat" class="paused-platform-item">
+                  <div>
+                    <strong>{{ plat }}</strong>
+                    <span class="pp-reason"> — {{ info.reason || '检测到验证码/风控' }}</span>
+                  </div>
+                  <el-button size="small" type="warning" plain @click="resumeAutoCyclePlatform(plat)">
+                    恢复该平台
+                  </el-button>
+                </div>
+              </div>
+
+              <!-- 后台运行状态摘要 -->
+              <div class="auto-cycle-status-box">
+                <div class="acs-row">
+                  <span>最近运行状态：</span>
+                  <strong>{{ autoCycleState.lastMessage || '尚未启动' }}</strong>
+                </div>
+                <div class="acs-row">
+                  <span>上次执行时间：</span>
+                  <span>{{ autoCycleState.lastRunAt ? formatCycleDateTime(autoCycleState.lastRunAt) : '无记录' }}</span>
+                  <span v-if="autoCycleState.lastPlatform" style="margin-left: 10px;">（平台：{{ autoCycleState.lastPlatform }}）</span>
+                </div>
+                <div class="acs-row">
+                  <span>今日扩展统计：</span>
+                  <el-tag size="small" type="info">定时触发 {{ autoCycleState.todayTriggered || 0 }}</el-tag>
+                  <el-tag size="small" type="success" style="margin-left: 6px;">回传在招 {{ autoCycleState.todayActive || 0 }}</el-tag>
+                  <el-tag size="small" type="danger" style="margin-left: 6px;">发现下架 {{ autoCycleState.todayExpired || 0 }}</el-tag>
+                </div>
+              </div>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
       </div>
 
       <template #footer>
         <div class="dialog-footer">
           <el-button :disabled="refreshRunning" @click="refreshModalVisible = false">关闭</el-button>
-          <el-button
-            v-if="!refreshRunning"
-            type="primary"
-            :disabled="refreshQueueJobs.length === 0 || refreshQueueLoading"
-            @click="startBatchRefreshQueue"
-          >
-            🚀 开始本批更新 ({{ refreshQueueJobs.length }} 岗)
-          </el-button>
-          <el-button v-else type="danger" @click="stopBatchRefreshQueue">
-            ⏹ 停止更新
-          </el-button>
+          <template v-if="refreshModalTab === 'manual'">
+            <el-button plain :disabled="refreshRunning || refreshQueueLoading" @click="fetchRefreshQueue">
+              刷新进度
+            </el-button>
+            <el-button
+              v-if="!refreshRunning"
+              type="primary"
+              :disabled="refreshQueueJobs.length === 0 || refreshQueueLoading"
+              @click="startBatchRefreshQueue"
+            >
+              🚀 开始循环更新 ({{ refreshRunMode === 'continuous' ? '持续模式' : `限量 ${refreshRunMode} 岗` }})
+            </el-button>
+            <el-button v-else type="danger" @click="stopBatchRefreshQueue">
+              ⏹ 停止更新
+            </el-button>
+          </template>
         </div>
       </template>
     </el-dialog>
@@ -550,84 +761,503 @@ const batchCancelled = ref(false)
 const batchOpening = ref(false)
 const batchOpenCancelled = ref(false)
 
-// 分批静默保鲜更新状态
+// 全量循环保鲜更新控制台状态（方案 B 手动循环为主 + 方案 A 后台定时为辅）
 const refreshModalVisible = ref(false)
-const refreshScope = ref('high_value')
-const refreshPlatform = ref('all')
-const refreshStaleDays = ref(7)
-const refreshLimit = ref(20)
+const refreshModalTab = ref('manual')
+const refreshPlatform = ref('Boss直聘')
+const refreshCycleDays = ref(7)
+const refreshRunMode = ref('continuous')
+const refreshSpeedPreset = ref('safe')
 const refreshQueueLoading = ref(false)
-const refreshTotalPending = ref(0)
 const refreshQueueJobs = ref([])
+const refreshStats = ref({
+  totalActive: 0,
+  neverChecked: 0,
+  checkedInCycle: 0,
+  remainingInCycle: 0,
+  checkedToday: 0,
+  expiredToday: 0,
+  totalPending: 0
+})
 const refreshRunning = ref(false)
 const refreshCancelled = ref(false)
+const refreshRiskPaused = ref(false)
+const refreshRiskMessage = ref('')
 const refreshDoneCount = ref(0)
+const refreshLiveActiveCount = ref(0)
+const refreshLiveExpiredCount = ref(0)
 const refreshCurrentJobLabel = ref('')
+
+const cycleCompletionPercent = computed(() => {
+  const total = refreshStats.value.totalActive || 0
+  if (total <= 0) return 100
+  const checked = refreshStats.value.checkedInCycle || 0
+  return Math.min(100, Math.round((checked / total) * 100))
+})
+
+const refreshRunTargetCount = computed(() => {
+  if (refreshRunMode.value === 'continuous') return 0
+  return parseInt(refreshRunMode.value, 10) || 20
+})
+
+const formatLastCheckedLabel = (ts) => {
+  if (!ts) return '从未核验'
+  const diffMs = Date.now() - new Date(ts).getTime()
+  const days = Math.floor(diffMs / (24 * 60 * 60 * 1000))
+  if (days <= 0) return '今日已核验'
+  return `${days}天前核验`
+}
+
+const formatCycleDateTime = (ts) => {
+  if (!ts) return '-'
+  try {
+    const d = new Date(ts)
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  } catch {
+    return String(ts)
+  }
+}
+
+const getSpeedRangeMs = (preset) => {
+  if (preset === 'normal') return [2500, 4500]
+  if (preset === 'conservative') return [6000, 10000]
+  return [4000, 7000]
+}
+
+const sleepInterruptible = async (totalMs) => {
+  const step = 250
+  let elapsed = 0
+  while (elapsed < totalMs) {
+    if (refreshCancelled.value || refreshRiskPaused.value) return
+    const wait = Math.min(step, totalMs - elapsed)
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    elapsed += wait
+  }
+}
+
+const fetchRefreshQueueBatch = async ({ limit = 20, excludeJobIds = [] } = {}) => {
+  const params = {
+    platform: refreshPlatform.value,
+    cycleDays: refreshCycleDays.value,
+    limit
+  }
+  if (excludeJobIds.length > 0) {
+    params.excludeJobIds = excludeJobIds.slice(-200).join(',')
+  }
+  const res = await $fetch('/api/jobs/refresh-queue', { params })
+  if (res?.success && res.data) {
+    refreshStats.value = {
+      totalActive: res.data.totalActive || 0,
+      neverChecked: res.data.neverChecked || 0,
+      checkedInCycle: res.data.checkedInCycle || 0,
+      remainingInCycle: res.data.remainingInCycle || 0,
+      checkedToday: res.data.checkedToday || 0,
+      expiredToday: res.data.expiredToday || 0,
+      totalPending: res.data.totalPending || 0
+    }
+    refreshQueueJobs.value = res.data.jobs || []
+    return res.data
+  }
+  return null
+}
 
 const fetchRefreshQueue = async () => {
   refreshQueueLoading.value = true
   try {
-    const res = await $fetch('/api/jobs/refresh-queue', {
-      params: {
-        scope: refreshScope.value,
-        platform: refreshPlatform.value,
-        staleDays: refreshStaleDays.value,
-        limit: refreshLimit.value
-      }
-    })
-    if (res?.success && res.data) {
-      refreshTotalPending.value = res.data.totalPending || 0
-      refreshQueueJobs.value = res.data.jobs || []
-    }
+    await fetchRefreshQueueBatch({ limit: 20 })
   } catch (e) {
     console.error('Failed to fetch refresh queue:', e)
-    ElMessage.error('获取待保鲜队列失败')
+    ElMessage.error('获取待更新队列失败')
   } finally {
     refreshQueueLoading.value = false
   }
 }
 
+// 后台定时自动循环状态（方案 A，通过扩展桥接控制）
+const autoCycleLoading = ref(false)
+const autoCycleSaving = ref(false)
+const autoCycleRunningNow = ref(false)
+const autoCycleExtConnected = ref(true)
+const autoCycleConfig = ref({
+  enabled: false,
+  platforms: ['Boss直聘', '猎聘', '智联', '51job'],
+  intervalMinutes: 30,
+  batchSize: 3,
+  cycleDays: 7,
+  activeStartHour: 9,
+  activeEndHour: 22,
+  pausedPlatforms: {}
+})
+const autoCycleState = ref({
+  todayTriggered: 0,
+  todayActive: 0,
+  todayExpired: 0,
+  lastRunAt: null,
+  lastPlatform: '',
+  lastMessage: '尚未启动'
+})
+
+const pausedPlatformEntries = computed(() => {
+  return Object.entries(autoCycleConfig.value.pausedPlatforms || {})
+})
+
+const callAutoCycleBridge = (action, payload = {}) => {
+  return new Promise((resolve) => {
+    const requestId = `ac_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    let settled = false
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      window.removeEventListener('message', onAck)
+      resolve(result)
+    }
+    const onAck = (event) => {
+      if (event.source !== window || event.origin !== window.location.origin) return
+      const data = event.data
+      if (data && data.action === 'AUTO_CYCLE_BRIDGE_ACK' && data.requestId === requestId) {
+        finish(data)
+      }
+    }
+    const timer = setTimeout(() => {
+      finish({ success: false, timeout: true, error: '扩展未响应' })
+    }, 1800)
+    window.addEventListener('message', onAck)
+    window.postMessage({ action, requestId, payload }, window.location.origin)
+  })
+}
+
+const applyAutoCycleSnapshot = (resp) => {
+  if (resp?.config) {
+    autoCycleConfig.value = {
+      ...autoCycleConfig.value,
+      ...resp.config,
+      platforms: Array.isArray(resp.config.platforms) ? resp.config.platforms : autoCycleConfig.value.platforms,
+      pausedPlatforms: resp.config.pausedPlatforms && typeof resp.config.pausedPlatforms === 'object' ? resp.config.pausedPlatforms : {}
+    }
+  }
+  if (resp?.state) {
+    autoCycleState.value = {
+      ...autoCycleState.value,
+      ...resp.state
+    }
+  }
+}
+
+const fetchAutoCycleState = async () => {
+  autoCycleLoading.value = true
+  try {
+    const resp = await callAutoCycleBridge('AUTO_CYCLE_GET_STATE')
+    if (resp && resp.success) {
+      autoCycleExtConnected.value = true
+      applyAutoCycleSnapshot(resp)
+    } else {
+      autoCycleExtConnected.value = false
+    }
+  } finally {
+    autoCycleLoading.value = false
+  }
+}
+
+const saveAutoCycleConfig = async () => {
+  if (autoCycleConfig.value.enabled && (!autoCycleConfig.value.platforms || autoCycleConfig.value.platforms.length === 0)) {
+    ElMessage.warning('请至少勾选一个参与轮转的平台')
+    return
+  }
+  autoCycleSaving.value = true
+  try {
+    const resp = await callAutoCycleBridge('AUTO_CYCLE_UPDATE_CONFIG', {
+      enabled: !!autoCycleConfig.value.enabled,
+      platforms: [...autoCycleConfig.value.platforms],
+      intervalMinutes: Number(autoCycleConfig.value.intervalMinutes) || 30,
+      batchSize: Number(autoCycleConfig.value.batchSize) || 3,
+      cycleDays: Number(autoCycleConfig.value.cycleDays) || 7,
+      activeStartHour: Number(autoCycleConfig.value.activeStartHour),
+      activeEndHour: Number(autoCycleConfig.value.activeEndHour)
+    })
+    if (resp && resp.success) {
+      autoCycleExtConnected.value = true
+      applyAutoCycleSnapshot(resp)
+      ElMessage.success(autoCycleConfig.value.enabled ? '已保存并开启后台定时全量循环' : '已保存配置（后台定时循环处于关闭状态）')
+    } else {
+      autoCycleExtConnected.value = false
+      ElMessage.error(resp?.error || '保存失败：未检测到扩展后台响应')
+    }
+  } finally {
+    autoCycleSaving.value = false
+  }
+}
+
+const triggerAutoCycleRunNow = async () => {
+  autoCycleRunningNow.value = true
+  try {
+    const resp = await callAutoCycleBridge('AUTO_CYCLE_RUN_NOW')
+    if (resp && resp.success) {
+      autoCycleExtConnected.value = true
+      applyAutoCycleSnapshot(resp)
+      if (resp.skipped === 'busy') {
+        ElMessage.info('后台定时任务正在执行中，请稍候')
+      } else if ((resp.triggered || 0) > 0) {
+        ElMessage.success(`已触发 ${resp.platform || ''} ${resp.triggered} 岗静默核验`)
+      } else {
+        ElMessage.info(resp.state?.lastMessage || '本次无需触发新岗位')
+      }
+    } else {
+      ElMessage.error(resp?.error || '试跑失败：请先重载扩展并刷新本页')
+    }
+  } finally {
+    autoCycleRunningNow.value = false
+  }
+}
+
+const resumeAutoCyclePlatform = async (platform) => {
+  const resp = await callAutoCycleBridge('AUTO_CYCLE_RESUME_PLATFORM', { platform })
+  if (resp && resp.success) {
+    applyAutoCycleSnapshot(resp)
+    ElMessage.success(`已解除【${platform}】风控暂停状态`)
+  } else {
+    ElMessage.error(resp?.error || '恢复失败')
+  }
+}
+
+const handleRefreshTabChange = (tabName) => {
+  if (tabName === 'auto') {
+    fetchAutoCycleState()
+  } else {
+    fetchRefreshQueue()
+  }
+}
+
 const openRefreshQueueModal = () => {
-  refreshDoneCount.value = 0
-  refreshCurrentJobLabel.value = ''
+  if (!refreshRunning.value) {
+    refreshDoneCount.value = 0
+    refreshLiveActiveCount.value = 0
+    refreshLiveExpiredCount.value = 0
+    refreshCurrentJobLabel.value = ''
+    refreshRiskPaused.value = false
+    refreshRiskMessage.value = ''
+  }
   refreshModalVisible.value = true
   fetchRefreshQueue()
+  if (refreshModalTab.value === 'auto') {
+    fetchAutoCycleState()
+  }
+}
+
+const handleExtensionWindowEvent = (event) => {
+  if (event.source !== window || event.origin !== window.location.origin) return
+  const data = event.data
+  if (!data || data.action !== 'JOB_SCRAPER_EVENT') return
+
+  const { eventType, payload } = data
+  if (eventType === 'JOB_DETAIL_SYNCED') {
+    if (payload && payload.serverSynced && (refreshRunning.value || refreshModalVisible.value)) {
+      if (payload.isExpired) {
+        refreshLiveExpiredCount.value++
+      } else {
+        refreshLiveActiveCount.value++
+      }
+    }
+  } else if (eventType === 'JOB_DETAIL_RISK_ALERT') {
+    const plat = payload?.platform || '未知平台'
+    const reason = payload?.reason || '触发验证码/风控限制'
+    autoCycleConfig.value.pausedPlatforms = {
+      ...(autoCycleConfig.value.pausedPlatforms || {}),
+      [plat]: { reason, pausedAt: new Date().toISOString() }
+    }
+    const affectsCurrentRun = refreshRunning.value && (refreshPlatform.value === 'all' || refreshPlatform.value === plat)
+    if (affectsCurrentRun) {
+      refreshCancelled.value = true
+      refreshRiskPaused.value = true
+      refreshRiskMessage.value = `${plat}：${reason}`
+      ElMessage.error(`🚨 ${plat} 触发风控（${reason}），已自动暂停循环更新！`)
+    }
+  } else if (eventType === 'AUTO_CYCLE_STATE_CHANGED') {
+    applyAutoCycleSnapshot(payload)
+  }
+}
+
+const resolveJobOriginalUrl = (job) => {
+  const direct = (job?.normalizedData?.jobUrl || job?.jobUrl || '').trim()
+  if (direct) return direct
+  if (job?.platform === 'Boss直聘' && job?.jobId) {
+    return `https://www.zhipin.com/job_detail/${job.jobId}.html`
+  }
+  return ''
+}
+
+// 优先通过扩展后台静默打开标签页（带 ACK 确认）；若扩展未连接或刚重载失效则自动降级 window.open
+const openJobUrlWithBridge = async (originalUrl, closeDelay) => {
+  if (!originalUrl) {
+    return { opened: false, noUrl: true }
+  }
+  const separator = originalUrl.includes('?') ? '&' : '?'
+  const autoCloseUrl = `${originalUrl}${separator}auto_close=1&close_delay=${closeDelay}`
+  const requestId = `open_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+
+  const bridgeResult = await new Promise((resolve) => {
+    let settled = false
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      window.removeEventListener('message', onAck)
+      resolve(result)
+    }
+
+    const onAck = (event) => {
+      if (event.source !== window || event.origin !== window.location.origin) return
+      const data = event.data
+      if (data && data.action === 'OPEN_BACKGROUND_TAB_ACK' && data.requestId === requestId) {
+        finish({
+          ack: true,
+          success: !!data.success,
+          invalidated: !!data.invalidated,
+          error: data.error || ''
+        })
+      }
+    }
+
+    const timer = setTimeout(() => {
+      finish({ ack: false, success: false, timeout: true, error: 'extension_timeout' })
+    }, 900)
+
+    window.addEventListener('message', onAck)
+    window.postMessage(
+      {
+        action: 'OPEN_BACKGROUND_TAB',
+        requestId,
+        url: autoCloseUrl,
+        closeDelay
+      },
+      window.location.origin
+    )
+  })
+
+  if (bridgeResult.success) {
+    return { opened: true, mode: 'extension' }
+  }
+
+  // 扩展未响应或上下文失效时，降级使用浏览器新标签页打开（URL 含 auto_close 参数，详情页脚本仍可自动抓取并关闭）
+  try {
+    const popupWin = window.open(autoCloseUrl, '_blank')
+    if (popupWin) {
+      return {
+        opened: true,
+        mode: 'window_open',
+        invalidated: bridgeResult.invalidated,
+        extensionError: bridgeResult.error
+      }
+    }
+    return {
+      opened: false,
+      blocked: true,
+      invalidated: bridgeResult.invalidated,
+      extensionError: bridgeResult.error
+    }
+  } catch (e) {
+    return {
+      opened: false,
+      blocked: true,
+      invalidated: bridgeResult.invalidated,
+      extensionError: e?.message || bridgeResult.error
+    }
+  }
 }
 
 const startBatchRefreshQueue = async () => {
   if (refreshQueueJobs.value.length === 0) return
   refreshRunning.value = true
   refreshCancelled.value = false
+  refreshRiskPaused.value = false
+  refreshRiskMessage.value = ''
   refreshDoneCount.value = 0
+  refreshLiveActiveCount.value = 0
+  refreshLiveExpiredCount.value = 0
 
-  for (const job of refreshQueueJobs.value) {
-    if (refreshCancelled.value) break
-    refreshCurrentJobLabel.value = `${job.companyName} - ${job.title}`
-    const originalUrl = job.jobUrl
-    if (originalUrl) {
-      const separator = originalUrl.includes('?') ? '&' : '?'
-      const closeDelay = Math.floor(Math.random() * (4500 - 2500 + 1)) + 2500
-      const autoCloseUrl = `${originalUrl}${separator}auto_close=1&close_delay=${closeDelay}`
-      window.postMessage({
-        action: 'OPEN_BACKGROUND_TAB',
-        url: autoCloseUrl,
-        closeDelay
-      }, window.location.origin)
+  const isContinuous = refreshRunMode.value === 'continuous'
+  const maxTarget = isContinuous ? Infinity : (parseInt(refreshRunMode.value, 10) || 20)
+  const sessionTriggeredJobIds = new Set()
+  let fallbackNotified = false
+  let blockedAbort = false
+  let cycleExhausted = false
+
+  try {
+    let currentBatch = [...refreshQueueJobs.value]
+
+    while (!refreshCancelled.value && !refreshRiskPaused.value && refreshDoneCount.value < maxTarget) {
+      if (currentBatch.length === 0) {
+        const remainingNeed = isContinuous ? 20 : Math.min(20, maxTarget - refreshDoneCount.value)
+        const nextData = await fetchRefreshQueueBatch({
+          limit: remainingNeed,
+          excludeJobIds: Array.from(sessionTriggeredJobIds)
+        })
+        currentBatch = nextData?.jobs || []
+        if (currentBatch.length === 0) {
+          cycleExhausted = true
+          break
+        }
+      }
+
+      for (const job of currentBatch) {
+        if (refreshCancelled.value || refreshRiskPaused.value || refreshDoneCount.value >= maxTarget) break
+        if (job.jobId && sessionTriggeredJobIds.has(job.jobId)) continue
+
+        refreshCurrentJobLabel.value = `[${job.platform}] ${job.companyName} - ${job.title}`
+        const originalUrl = resolveJobOriginalUrl(job)
+        if (job.jobId) sessionTriggeredJobIds.add(job.jobId)
+
+        if (originalUrl) {
+          const closeDelay = Math.floor(Math.random() * (4500 - 2500 + 1)) + 2500
+          const res = await openJobUrlWithBridge(originalUrl, closeDelay)
+          if (!res.opened) {
+            blockedAbort = true
+            ElMessage.error(
+              res.invalidated
+                ? '检测到扩展刚刚重载，请先刷新本页 (F5) 后再试！'
+                : '未能打开详情页：扩展未响应且浏览器拦截了弹窗，请刷新本页并确认已启用扩展。'
+            )
+            break
+          }
+          if (res.mode === 'window_open' && !fallbackNotified) {
+            fallbackNotified = true
+            ElMessage.warning(
+              res.invalidated
+                ? '检测到扩展刚重载，当前已降级为新标签页打开（刷新本页后可恢复后台静默打开）'
+                : '未检测到扩展后台响应，已自动降级为浏览器新标签页打开'
+            )
+          }
+          refreshDoneCount.value++
+        }
+
+        if (!refreshCancelled.value && !refreshRiskPaused.value && refreshDoneCount.value < maxTarget) {
+          const [minMs, maxMs] = getSpeedRangeMs(refreshSpeedPreset.value)
+          const waitMs = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs
+          await sleepInterruptible(waitMs)
+        }
+      }
+
+      if (blockedAbort) break
+      currentBatch = []
     }
-    refreshDoneCount.value++
-    if (refreshDoneCount.value < refreshQueueJobs.value.length && !refreshCancelled.value) {
-      const waitMs = Math.floor(Math.random() * (5000 - 3000 + 1)) + 3000
-      await new Promise(resolve => setTimeout(resolve, waitMs))
-    }
+  } finally {
+    refreshRunning.value = false
   }
 
-  refreshRunning.value = false
-  if (refreshCancelled.value) {
-    ElMessage.info(`已停止保鲜更新，本次已触发 ${refreshDoneCount.value} 个岗位`)
+  if (blockedAbort) {
+    return
+  }
+  if (refreshRiskPaused.value) {
+    // 风控弹窗已在事件回调中提示
+  } else if (refreshCancelled.value) {
+    ElMessage.info(`已手动停止更新，本次共触发 ${refreshDoneCount.value} 个岗位（下次可从断点继续）`)
+  } else if (cycleExhausted) {
+    ElMessage.success(`🎉 本轮待核验队列已全部跑完！本次共触发 ${refreshDoneCount.value} 个岗位`)
   } else {
-    ElMessage.success(`本批 ${refreshDoneCount.value} 个岗位已触发静默保鲜更新`)
+    ElMessage.success(`本次限量 ${refreshDoneCount.value} 个岗位已全部触发更新`)
   }
-  // 稍等扩展回传完成后刷新队列与主列表
+
   setTimeout(() => {
     fetchRefreshQueue()
     fetchJobs(false)
@@ -636,7 +1266,7 @@ const startBatchRefreshQueue = async () => {
 
 const stopBatchRefreshQueue = () => {
   refreshCancelled.value = true
-  ElMessage.warning('正在停止...')
+  ElMessage.warning('正在停止循环更新，已完成当前条后立即停下...')
 }
 
 const route = useRoute()
@@ -1228,18 +1858,72 @@ const handleBatchOpenUrls = async () => {
   batchOpening.value = true
   batchOpenCancelled.value = false
   let openCount = 0
+  let skippedNoUrlCount = 0
+  let fallbackNotified = false
+  let blockedAbort = false
+  const processedKeys = new Set()
+
+  // 未抓取详情筛选下，随着已打开职位入库，服务端队列前移，需始终拉取 page=1 去重，防止 page++ 跳页漏开
+  const fetchNextBatchForOpen = async () => {
+    if (filterMissingBossDetail.value && platformFilter.value === 'Boss直聘') {
+      const params = new URLSearchParams({
+        page: '1',
+        pageSize: String(pageSize.value),
+        viewTab: activeViewTab.value,
+        includeTabCounts: 'false',
+        status: statusFilter.value,
+        filterFavoritesOnly: String(filterFavoritesOnly.value),
+        filterShowHidden: String(filterShowHidden.value),
+        filterShowBlacklisted: String(filterShowBlacklisted.value),
+        filterMissingBossDetail: 'true',
+        headhunterFilter: headhunterFilter.value,
+        hrActiveFilter: hrActiveFilter.value,
+        minAiScore: String(minAiScoreFilter.value),
+        platform: platformFilter.value,
+        city: cityFilter.value,
+        education: educationFilter.value,
+        keyword: keywordFilter.value,
+        aiDiagnosisFilter: aiDiagnosisFilter.value,
+        salaryFilter: salaryFilter.value,
+        lifecycleFilter: lifecycleFilter.value,
+        sortBy: sortBy.value,
+      })
+      const res = await $fetch(`/api/jobs?${params.toString()}`)
+      if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        const existingIds = new Set(jobList.value.map(j => j.id || j.jobId))
+        const newItems = res.data.filter(j => {
+          const k = j.id || j.jobId
+          return !existingIds.has(k) && !processedKeys.has(k)
+        })
+        if (newItems.length > 0) {
+          jobList.value = [...jobList.value, ...newItems]
+          total.value = res.total || 0
+          hasMore.value = res.total > 0
+          return true
+        }
+      }
+      // 若 page=1 里全是本次已打开但尚未回传完成的职位，退回到常规翻页拉取后续页
+      if (hasMore.value) {
+        return await loadNextPage()
+      }
+      return false
+    }
+    if (!hasMore.value) return false
+    return await loadNextPage()
+  }
 
   while (!batchOpenCancelled.value) {
     const jobsToOpen = jobList.value.filter(job => {
-      if (job._hasOpened) return false
-      if (hasSelection) return selectedJobIds.value.includes(job.id || job.jobId)
+      const key = job.id || job.jobId
+      if (processedKeys.has(key)) return false
+      if (hasSelection) return selectedJobIds.value.includes(job.id) || selectedJobIds.value.includes(job.jobId)
       return true
     })
     
     if (jobsToOpen.length > 0) {
       const job = jobsToOpen[0]
-      job._hasOpened = true
-      openCount++
+      const key = job.id || job.jobId
+      processedKeys.add(key)
 
       // 依托页面上的卡片：滚动到该卡片位置
       const cardElement = document.getElementById(`job-card-${job.jobId}`)
@@ -1247,19 +1931,34 @@ const handleBatchOpenUrls = async () => {
         cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
 
-      const originalUrl = job.normalizedData?.jobUrl || job.jobUrl
-      if (originalUrl) {
-        const separator = originalUrl.includes('?') ? '&' : '?'
-        // 随机关闭时间：2000ms ~ 4500ms（2 ~ 4.5 秒，时间不要太久）
-        const closeDelay = Math.floor(Math.random() * (4500 - 2000 + 1)) + 2000
-        const autoCloseUrl = `${originalUrl}${separator}auto_close=1&close_delay=${closeDelay}`
-        
-        // 发送消息给浏览器扩展，由扩展真正在后台静默打开新标签页
-        window.postMessage({ 
-          action: 'OPEN_BACKGROUND_TAB', 
-          url: autoCloseUrl,
-          closeDelay
-        }, window.location.origin)
+      const originalUrl = resolveJobOriginalUrl(job)
+      if (!originalUrl) {
+        skippedNoUrlCount++
+        continue
+      }
+
+      // 随机关闭时间：2000ms ~ 4500ms（2 ~ 4.5 秒，时间不要太久）
+      const closeDelay = Math.floor(Math.random() * (4500 - 2000 + 1)) + 2000
+      const openRes = await openJobUrlWithBridge(originalUrl, closeDelay)
+
+      if (!openRes.opened) {
+        blockedAbort = true
+        ElMessage.error(
+          openRes.invalidated
+            ? '检测到浏览器扩展刚刚重载，请先刷新当前页面 (F5) 后再点击批量打开！'
+            : '未能打开详情页面：未检测到扩展后台响应，且浏览器拦截了新标签页弹窗。请确认已启用「统一招聘数据提取助手」并刷新本页，或在地址栏允许本站弹窗。'
+        )
+        break
+      }
+
+      openCount++
+      if (openRes.mode === 'window_open' && !fallbackNotified) {
+        fallbackNotified = true
+        ElMessage.warning(
+          openRes.invalidated
+            ? '检测到扩展刚重载，已自动切换为浏览器新标签页打开（刷新本页可恢复后台静默打开）'
+            : '未检测到扩展后台静默通道，已自动切换为浏览器新标签页打开'
+        )
       }
       
       // 等待随机间隔后再打开下一个：1500ms ~ 3500ms（1.5 ~ 3.5 秒，时间不要太久且有随机抖动）
@@ -1271,8 +1970,9 @@ const handleBatchOpenUrls = async () => {
       }
       if (hasMore.value) {
         try {
-          const hasMoreData = await loadNextPage()
-          if (!hasMoreData && !hasMore.value) {
+          const prevLen = jobList.value.length
+          await fetchNextBatchForOpen()
+          if (jobList.value.length === prevLen) {
             break
           }
           await new Promise(resolve => setTimeout(resolve, 500))
@@ -1287,10 +1987,16 @@ const handleBatchOpenUrls = async () => {
   }
   
   batchOpening.value = false
+  if (blockedAbort) {
+    return
+  }
+  const skipTip = skippedNoUrlCount > 0 ? `（跳过 ${skippedNoUrlCount} 个无链接职位）` : ''
   if (batchOpenCancelled.value) {
-    ElMessage.info(`批量打开已取消。本次共打开了 ${openCount} 个网页。`)
+    ElMessage.info(`批量打开已取消。本次共打开了 ${openCount} 个网页${skipTip}。`)
+  } else if (openCount > 0) {
+    ElMessage.success(`批量打开全部完成！共打开了 ${openCount} 个网页${skipTip}。`)
   } else {
-    ElMessage.success(`批量打开全部完成！共打开了 ${openCount} 个网页。`)
+    ElMessage.warning(`未能打开任何详情网页${skipTip}。`)
   }
 }
 
@@ -1689,9 +2395,11 @@ watch(loadMoreTrigger, (el) => {
 
 onMounted(() => {
   fetchJobs(false)
+  window.addEventListener('message', handleExtensionWindowEvent)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('message', handleExtensionWindowEvent)
   if (observer) {
     observer.disconnect()
   }
@@ -1809,29 +2517,154 @@ onUnmounted(() => {
   font-weight: 500;
 }
 .refresh-queue-summary {
-  min-height: 100px;
+  min-height: 120px;
 }
-.summary-stat {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-  color: #334155;
+.cycle-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
   margin-bottom: 10px;
+}
+.cycle-stat-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.cs-label {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-bottom: 2px;
+}
+.cs-value {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.cs-value.is-primary { color: #2563eb; }
+.cs-value.is-warning { color: #d97706; }
+.cs-value.is-success { color: #16a34a; }
+.cs-value.is-danger { color: #dc2626; }
+.cycle-progress-bar-wrap {
+  margin-bottom: 12px;
   padding: 8px 12px;
   background: #f8fafc;
   border-radius: 8px;
+}
+.cpb-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: #475569;
+  margin-bottom: 6px;
 }
 .refresh-progress-box {
   margin-bottom: 12px;
   padding: 10px 12px;
   background: #eff6ff;
+  border: 1px solid #bfdbfe;
   border-radius: 8px;
 }
 .progress-text {
   font-size: 12.5px;
   color: #1e40af;
   margin-top: 6px;
+}
+.live-sync-counters {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.rp-header {
+  font-size: 12px;
+  color: #64748b;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.auto-cycle-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.auto-cycle-switch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.ac-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+.ac-sub {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+.auto-cycle-field {
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.hour-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.auto-cycle-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.paused-platforms-box {
+  padding: 10px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+}
+.pp-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b91c1c;
+  margin-bottom: 8px;
+}
+.paused-platform-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  padding: 4px 0;
+}
+.pp-reason {
+  color: #7f1d1d;
+}
+.auto-cycle-status-box {
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.acs-row {
+  font-size: 12.5px;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
 }
 .refresh-preview-list {
   max-height: 220px;

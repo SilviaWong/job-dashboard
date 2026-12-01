@@ -153,8 +153,22 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
     select: { id: true, platformPublishTime: true, experience: true }
   })
 
+  const isExpired =
+    isInvalidPage ||
+    jobStatus === '职位已关闭' ||
+    jobStatus === '职位已失效' ||
+    jobStatus === '已下线' ||
+    jobStatus === '已下架' ||
+    jobStatus === '停止招聘'
+
   const jobUpdateData: any = {
-    updatedAt: updatedAt
+    updatedAt: updatedAt,
+    lastCheckedAt: updatedAt
+  }
+  if (!isExpired) {
+    jobUpdateData.lastSeen = updatedAt
+  } else {
+    jobUpdateData.status = JobStatus.EXPIRED
   }
 
   if (isHeadhunter) {
@@ -189,24 +203,6 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
     where: { jobId: String(jobId), platform: standardizedPlatform },
     data: jobUpdateData
   })
-
-  // 4.2 若职位已关闭或失效，同步更新 Job 表状态为 EXPIRED (已失效)
-  if (
-    isInvalidPage ||
-    jobStatus === '职位已关闭' ||
-    jobStatus === '职位已失效' ||
-    jobStatus === '已下线' ||
-    jobStatus === '已下架' ||
-    jobStatus === '停止招聘'
-  ) {
-    await prisma.job.updateMany({
-      where: { jobId: String(jobId), platform: standardizedPlatform },
-      data: {
-        status: JobStatus.EXPIRED,
-        updatedAt: updatedAt
-      }
-    })
-  }
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
   const rawJobDesc = detail['职位描述'] || detail.description || jdJson.description || jdJson.supplementalDomData?.jobDescribe || ''
@@ -258,5 +254,8 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
     }
   }
 
-  return result
+  return {
+    ...result,
+    isExpired
+  }
 }

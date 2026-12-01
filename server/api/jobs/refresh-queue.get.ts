@@ -5,25 +5,30 @@ export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
   const query = getQuery(event)
 
-  const scope = (query.scope as string) || 'high_value' // 'high_value' | 'all_normal'
-  const platform = (query.platform as string) || 'all'
-  const staleDaysRaw = parseInt(query.staleDays as string, 10)
-  const staleDays = Number.isNaN(staleDaysRaw) ? 7 : Math.max(0, staleDaysRaw)
+  const platform = (query.platform as string) || 'Boss直聘'
+  const cycleDaysRaw = parseInt((query.cycleDays ?? query.staleDays) as string, 10)
+  const cycleDays = Number.isNaN(cycleDaysRaw) ? 7 : Math.max(0, cycleDaysRaw)
   const limitRaw = parseInt(query.limit as string, 10)
-  const limit = Number.isNaN(limitRaw) ? 20 : Math.min(50, Math.max(1, limitRaw))
+  const limit = Number.isNaN(limitRaw) ? 20 : Math.min(100, Math.max(1, limitRaw))
+  const excludeRaw = String(query.excludeJobIds || '').trim()
+  const excludeSet = new Set(
+    excludeRaw ? excludeRaw.split(',').map((s) => s.trim()).filter(Boolean) : []
+  )
 
   try {
-    const staleCutoff = new Date(Date.now() - staleDays * 24 * 60 * 60 * 1000)
+    const now = Date.now()
+    const cycleCutoff = cycleDays > 0 ? new Date(now - cycleDays * 24 * 60 * 60 * 1000) : null
+    const startOfToday = new Date()
+    startOfToday.setHours(0, 0, 0, 0)
 
     const blacklisted = await prisma.blacklistedCompany.findMany({
       select: { companyName: true }
     })
-    const blacklistedNames = blacklisted.map(b => b.companyName)
+    const blacklistedNames = blacklisted.map((b) => b.companyName)
 
-    const whereClause: any = {
+    const baseWhere: any = {
       status: JobStatus.NORMAL,
       isHidden: false,
-      lastSeen: { lt: staleCutoff },
       detailPayload: {
         is: {
           jobUrl: {
@@ -34,11 +39,11 @@ export default defineEventHandler(async (event) => {
     }
 
     if (platform !== 'all') {
-      whereClause.platform = platform
+      baseWhere.platform = platform
     }
 
     if (blacklistedNames.length > 0) {
-      whereClause.AND = [
+      baseWhere.AND = [
         { companyName: { notIn: blacklistedNames } },
         {
           OR: [
@@ -55,89 +60,135 @@ export default defineEventHandler(async (event) => {
       ]
     }
 
-    const candidates = await prisma.job.findMany({
-      where: whereClause,
-      select: {
-        id: true,
-        jobId: true,
-        title: true,
-        companyName: true,
-        companyFullName: true,
-        platform: true,
-        lastSeen: true,
-        isFavorited: true,
-        applyStatus: true,
-        hrActiveLevel: true,
-        detailPayload: {
-          select: {
-            jobUrl: true
+    const [allCandidates, expiredTodayCount] = await Promise.all([
+      prisma.job.findMany({
+        where: baseWhere,
+        select: {
+          id: true,
+          jobId: true,
+          title: true,
+          companyName: true,
+          companyFullName: true,
+          platform: true,
+          lastSeen: true,
+          lastCheckedAt: true,
+          isFavorited: true,
+          applyStatus: true,
+          detailPayload: {
+            select: {
+              jobUrl: true
+            }
           }
         }
-      },
-      orderBy: {
-        lastSeen: 'asc'
-      }
-    })
+      }),
+      prisma.job.count({
+        where: {
+          status: JobStatus.EXPIRED,
+          ...(platform !== 'all' ? { platform } : {}),
+          lastCheckedAt: { gte: startOfToday }
+        }
+      })
+    ])
 
-    // 过滤掉空 URL
-    const withValidUrl = candidates.filter(c => {
+    // 过滤出有效 HTTP(S) 链接的全量常规在招岗位
+    const validJobs = allCandidates.filter((c) => {
       const url = c.detailPayload?.jobUrl?.trim()
       return !!url && (url.startsWith('http://') || url.startsWith('https://'))
     })
 
-    // 查询 AI 评分
-    const aiResults = await prisma.aiJobResult.findMany({
-      select: { jobId: true, score: true }
-    })
-    const aiScoreMap = new Map<string, number>()
-    for (const r of aiResults) {
-      if (typeof r.score === 'number') {
-        aiScoreMap.set(r.jobId, r.score)
+    const totalActive = validJobs.length
+    let neverChecked = 0
+    let checkedInCycle = 0
+    let checkedToday = 0
+
+    const pendingJobs: typeof validJobs = []
+
+    for (const job of validJobs) {
+      const checkedTs = job.lastCheckedAt ? new Date(job.lastCheckedAt).getTime() : null
+      if (checkedTs === null) {
+        neverChecked++
+      } else {
+        if (checkedTs >= startOfToday.getTime()) {
+          checkedToday++
+        }
+        if (cycleCutoff && checkedTs >= cycleCutoff.getTime()) {
+          checkedInCycle++
+        }
+      }
+
+      const needsCheck = !cycleCutoff || checkedTs === null || checkedTs < cycleCutoff.getTime()
+      if (needsCheck && !excludeSet.has(job.jobId)) {
+        pendingJobs.push(job)
       }
     }
 
-    // 过滤范围 & 计算优先级
-    const enriched = withValidUrl
-      .map(job => {
-        const aiScore = aiScoreMap.get(job.jobId) ?? null
-        const isTracking = !!(job.isFavorited || (job.applyStatus && job.applyStatus !== 'none'))
-        const isHighScore = aiScore !== null && aiScore >= 65
-        return {
-          id: job.id,
-          jobId: job.jobId,
-          title: job.title,
-          companyName: job.companyFullName || job.companyName,
-          platform: job.platform,
-          lastSeen: job.lastSeen,
-          isFavorited: job.isFavorited,
-          applyStatus: job.applyStatus,
-          aiScore,
-          isTracking,
-          isHighScore,
-          jobUrl: job.detailPayload!.jobUrl!.trim()
-        }
-      })
-      .filter(item => {
-        if (scope === 'high_value') {
-          return item.isTracking || item.isHighScore
-        }
-        return true
-      })
+    const remainingInCycle = cycleCutoff ? Math.max(0, totalActive - checkedInCycle) : totalActive
 
-    // 优先级排序：收藏/跟进中 > AI>=65 > 普通，同级按 lastSeen 最旧优先
-    enriched.sort((a, b) => {
-      if (a.isTracking !== b.isTracking) return a.isTracking ? -1 : 1
-      if (a.isHighScore !== b.isHighScore) return a.isHighScore ? -1 : 1
+    // 环形游标排序：从未核验优先 -> lastCheckedAt 最旧优先 -> lastSeen 最旧优先
+    const sortCyclic = (a: (typeof validJobs)[number], b: (typeof validJobs)[number]) => {
+      const aChecked = a.lastCheckedAt ? new Date(a.lastCheckedAt).getTime() : -1
+      const bChecked = b.lastCheckedAt ? new Date(b.lastCheckedAt).getTime() : -1
+      if (aChecked !== bChecked) return aChecked - bChecked
       return new Date(a.lastSeen).getTime() - new Date(b.lastSeen).getTime()
-    })
+    }
 
-    const totalPending = enriched.length
-    const batch = enriched.slice(0, limit)
+    let orderedPending: typeof validJobs = []
+    if (platform === 'all') {
+      // 全平台模式：按平台分组后交替穿插，拉长同一平台的单次访问间隔
+      const byPlatform = new Map<string, typeof validJobs>()
+      for (const job of pendingJobs) {
+        if (!byPlatform.has(job.platform)) byPlatform.set(job.platform, [])
+        byPlatform.get(job.platform)!.push(job)
+      }
+      for (const list of byPlatform.values()) {
+        list.sort(sortCyclic)
+      }
+      const platformKeys = Array.from(byPlatform.keys())
+      const cursors = new Map(platformKeys.map((k) => [k, 0]))
+      let added = true
+      while (added && orderedPending.length < limit) {
+        added = false
+        for (const k of platformKeys) {
+          const list = byPlatform.get(k)!
+          const idx = cursors.get(k)!
+          if (idx < list.length) {
+            orderedPending.push(list[idx])
+            cursors.set(k, idx + 1)
+            added = true
+            if (orderedPending.length >= limit) break
+          }
+        }
+      }
+    } else {
+      pendingJobs.sort(sortCyclic)
+      orderedPending = pendingJobs.slice(0, limit)
+    }
+
+    const batch = orderedPending.map((job) => ({
+      id: job.id,
+      jobId: job.jobId,
+      title: job.title,
+      companyName: job.companyFullName || job.companyName,
+      platform: job.platform,
+      lastSeen: job.lastSeen,
+      lastCheckedAt: job.lastCheckedAt,
+      isFavorited: job.isFavorited,
+      applyStatus: job.applyStatus,
+      jobUrl: job.detailPayload!.jobUrl!.trim()
+    }))
 
     return {
       success: true,
       data: {
-        totalPending,
+        platform,
+        cycleDays,
+        totalActive,
+        neverChecked,
+        checkedInCycle,
+        remainingInCycle,
+        checkedToday,
+        expiredToday: expiredTodayCount,
+        totalPending: pendingJobs.length,
         batchCount: batch.length,
         jobs: batch
       }
