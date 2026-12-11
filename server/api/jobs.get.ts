@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
   const filterFavoritesOnly = query.filterFavoritesOnly === 'true'
   const filterShowBlacklisted = query.filterShowBlacklisted === 'true'
   const filterShowHidden = query.filterShowHidden === 'true'
-  const filterMissingBossDetail = query.filterMissingBossDetail === 'true'
+  const filterMissingDetail = query.filterMissingDetail === 'true' || query.filterMissingBossDetail === 'true'
   const filterExcludeHeadhunter = query.filterExcludeHeadhunter === 'true'
   const headhunterFilter = (query.headhunterFilter as string) || (filterExcludeHeadhunter ? 'direct' : 'all')
   const platform = query.platform as string || 'all'
@@ -36,7 +36,7 @@ export default defineEventHandler(async (event) => {
     let andConditions: any[] = []
     const date30dAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
 
-    // 极简 Tab 分层视图（优先于传统的 status/filterShowHidden 组合）
+    // 极简 Tab 分层视图（有效职位 / 全部职位）
     if (viewTab === 'recommended') {
       whereClause.isHidden = false
       whereClause.status = JobStatus.NORMAL
@@ -50,7 +50,8 @@ export default defineEventHandler(async (event) => {
     } else if (viewTab === 'active') {
       whereClause.isHidden = false
       whereClause.status = JobStatus.NORMAL
-      andConditions.push({ lastSeen: { gte: date30dAgo } })
+    } else if (viewTab === 'all') {
+      // 全部职位：不过滤 isHidden、status 与 lastSeen，展示全量历史与当前职位
     } else if (viewTab === 'favorites') {
       andConditions.push({
         OR: [
@@ -234,11 +235,15 @@ export default defineEventHandler(async (event) => {
       aiScoreMap = new Map(aiResults.map(r => [r.jobId, r.score ?? -1]))
     }
     
-    // Missing Boss Detail Filter (使用 Set 在内存判断，避免 notIn 生成超长 SQL 变量)
-    let missingBossDetailSet = new Set<string>()
-    if (filterMissingBossDetail) {
-      const bossDetails = await prisma.jobDetail.findMany({ select: { jobId: true }, where: { platform: 'Boss直聘' } })
-      missingBossDetailSet = new Set(bossDetails.map(d => d.jobId))
+    // Missing Detail Filter (全平台通用：使用 platform::jobId 集合在内存判断，避免 notIn 生成超长 SQL 变量)
+    let existingDetailKeySet = new Set<string>()
+    if (filterMissingDetail) {
+      const detailWhere = (platform && platform !== 'all') ? { platform } : undefined
+      const existingDetails = await prisma.jobDetail.findMany({
+        select: { jobId: true, platform: true },
+        ...(detailWhere ? { where: detailWhere } : {})
+      })
+      existingDetailKeySet = new Set(existingDetails.map(d => `${d.platform}::${d.jobId}`))
     }
 
     // Pre-fetch blacklisted companies for DB-level filtering if needed (双向穿透：同时检查品牌名、工商全称与代招公司)
@@ -358,7 +363,7 @@ export default defineEventHandler(async (event) => {
     }
     
     // 仅在勾选了依赖内存集合或 AI 评分排序/门槛的条件时采用轻量级两阶段查询；常规查询 100% 走纯数据库原生分页
-    if (aiDiagnosisFilter !== 'all' || filterMissingBossDetail || isAiScoreSort || minAiScore > 0) {
+    if (aiDiagnosisFilter !== 'all' || filterMissingDetail || isAiScoreSort || minAiScore > 0) {
       const allJobStubs = await prisma.job.findMany({
         where: whereClause,
         select: {
@@ -371,9 +376,9 @@ export default defineEventHandler(async (event) => {
       })
       
       let filteredStubs = allJobStubs.filter(job => {
-        // Missing Boss Detail Filter
-        if (filterMissingBossDetail) {
-          if (job.platform === 'Boss直聘' && missingBossDetailSet.has(job.jobId)) {
+        // Missing Detail Filter (all platforms)
+        if (filterMissingDetail) {
+          if (existingDetailKeySet.has(`${job.platform}::${job.jobId}`)) {
             return false
           }
         }
@@ -608,56 +613,24 @@ export default defineEventHandler(async (event) => {
           }
         : {}
 
-      const [activeCount, favoritesCount, archivedCount, recommendedCandidates] = await Promise.all([
+      const [activeCount, allCount] = await Promise.all([
         prisma.job.count({
           where: {
             isHidden: false,
             status: JobStatus.NORMAL,
-            lastSeen: { gte: date30dAgo },
             ...blacklistFilter
           }
         }),
         prisma.job.count({
           where: {
-            OR: [{ isFavorited: true }, { applyStatus: { notIn: ['none', ''] } }]
-          }
-        }),
-        prisma.job.count({
-          where: {
-            OR: [
-              { isHidden: true },
-              { status: JobStatus.EXPIRED },
-              { lastSeen: { lt: date30dAgo } }
-            ]
-          }
-        }),
-        prisma.job.findMany({
-          where: {
-            isHidden: false,
-            status: JobStatus.NORMAL,
-            lastSeen: { gte: date30dAgo },
-            OR: [{ hrActiveLevel: null }, { hrActiveLevel: { not: 'zombie' } }],
             ...blacklistFilter
-          },
-          select: { jobId: true }
+          }
         })
       ])
 
-      const candidateIds = recommendedCandidates.map(c => c.jobId)
-      const recommendedCount = candidateIds.length > 0
-        ? await prisma.aiJobResult.count({
-            where: {
-              jobId: { in: candidateIds },
-              score: { gte: 65 }
-            }
-          })
-        : 0
-
       tabCounts = {
-        recommended: recommendedCount,
         active: activeCount,
-        favorites: favoritesCount,
-        archived: archivedCount
+        all: allCount
       }
     }
 

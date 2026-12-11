@@ -128,7 +128,7 @@
               <el-checkbox v-model="filterShowBlacklisted" @change="() => fetchJobs(false)">
                 显示拉黑
               </el-checkbox>
-              <el-checkbox v-if="platformFilter === 'Boss直聘'" v-model="filterMissingBossDetail" @change="() => fetchJobs(false)">
+              <el-checkbox v-model="filterMissingDetail" @change="() => fetchJobs(false)">
                 未抓取详情
               </el-checkbox>
               <el-button size="small" text type="info" @click="resetAdvancedFilters">重置筛选</el-button>
@@ -1073,6 +1073,10 @@ const handleExtensionWindowEvent = (event) => {
       refreshRiskMessage.value = `${plat}：${reason}`
       ElMessage.error(`🚨 ${plat} 触发风控（${reason}），已自动暂停循环更新！`)
     }
+    if (batchOpening.value) {
+      batchOpenCancelled.value = true
+      ElMessage.error(`🚨 ${plat} 触发风控（${reason}），已自动停止批量打开网页！`)
+    }
   } else if (eventType === 'AUTO_CYCLE_STATE_CHANGED') {
     applyAutoCycleSnapshot(payload)
   }
@@ -1345,30 +1349,20 @@ const pageSize = ref(20)
 const hasMore = ref(true)
 const total = ref(0)
 
-// 极简 Tab 分层状态
+// 极简 Tab 分层状态（仅展示有效职位和全部职位）
 const viewTabs = [
   {
-    key: 'recommended',
-    label: '🎯 精选可投',
-    desc: '自动排除已失效、不合适、黑名单、僵尸岗及超30天未更新，仅看 AI 评分 ≥ 65 分'
-  },
-  {
     key: 'active',
-    label: '🔥 近期有效',
-    desc: '近30天内仍在同步的常规在招岗位（含未诊断或低分岗位）'
+    label: '🔥 有效职位',
+    desc: '全部未失效、未隐藏的常规有效岗位（自动排除黑名单）'
   },
   {
-    key: 'favorites',
-    label: '⭐ 已收藏/跟进',
-    desc: '你收藏过或已在看板跟进中的岗位（永久保留）'
-  },
-  {
-    key: 'archived',
-    label: '📦 历史归档',
-    desc: '已失效、标记不合适、或超30天未更新的历史数据（保留供分析）'
+    key: 'all',
+    label: '📦 全部职位',
+    desc: '包含有效、已失效、已隐藏及历史归档的全部职位数据'
   }
 ]
-const activeViewTab = ref('recommended')
+const activeViewTab = ref('active')
 const showAdvancedFilters = ref(false)
 const tabCounts = ref({})
 const currentViewTabInfo = computed(() => viewTabs.find(t => t.key === activeViewTab.value) || viewTabs[0])
@@ -1377,10 +1371,10 @@ const statusFilter = ref(JobStatus.NORMAL)
 const filterFavoritesOnly = ref(false)
 const filterShowHidden = ref(false)
 const filterShowBlacklisted = ref(false)
-const filterMissingBossDetail = ref(false)
+const filterMissingDetail = ref(false)
 const headhunterFilter = ref('all')
 const hrActiveFilter = ref('all')
-const minAiScoreFilter = ref(65)
+const minAiScoreFilter = ref(0)
 
 const platformFilter = ref('all')
 const cityFilter = ref('all')
@@ -1389,7 +1383,7 @@ const keywordFilter = ref('')
 const aiDiagnosisFilter = ref('all')
 const salaryFilter = ref('all')
 const lifecycleFilter = ref('all')
-const sortBy = ref('aiScoreDesc')
+const sortBy = ref('updatedAt')
 
 const activeAdvancedFilterCount = computed(() => {
   let count = 0
@@ -1402,21 +1396,13 @@ const activeAdvancedFilterCount = computed(() => {
   if (aiDiagnosisFilter.value !== 'all') count++
   if (lifecycleFilter.value !== 'all') count++
   if (filterShowBlacklisted.value) count++
-  if (filterMissingBossDetail.value) count++
-  const defaultMinScore = activeViewTab.value === 'recommended' ? 65 : 0
-  if (minAiScoreFilter.value !== defaultMinScore) count++
+  if (filterMissingDetail.value) count++
+  if (minAiScoreFilter.value !== 0) count++
   return count
 })
 
 const switchViewTab = (tabKey) => {
   activeViewTab.value = tabKey
-  if (tabKey === 'recommended') {
-    minAiScoreFilter.value = 65
-    sortBy.value = 'aiScoreDesc'
-  } else {
-    minAiScoreFilter.value = 0
-    sortBy.value = 'updatedAt'
-  }
   fetchJobs(false)
 }
 
@@ -1430,9 +1416,9 @@ const resetAdvancedFilters = () => {
   aiDiagnosisFilter.value = 'all'
   lifecycleFilter.value = 'all'
   filterShowBlacklisted.value = false
-  filterMissingBossDetail.value = false
-  minAiScoreFilter.value = activeViewTab.value === 'recommended' ? 65 : 0
-  sortBy.value = activeViewTab.value === 'recommended' ? 'aiScoreDesc' : 'updatedAt'
+  filterMissingDetail.value = false
+  minAiScoreFilter.value = 0
+  sortBy.value = 'updatedAt'
   fetchJobs(false)
 }
 
@@ -1467,7 +1453,7 @@ const fetchJobs = async (isLoadMore = false) => {
       filterFavoritesOnly: filterFavoritesOnly.value,
       filterShowHidden: filterShowHidden.value,
       filterShowBlacklisted: filterShowBlacklisted.value,
-      filterMissingBossDetail: filterMissingBossDetail.value,
+      filterMissingDetail: filterMissingDetail.value,
       headhunterFilter: headhunterFilter.value,
       hrActiveFilter: hrActiveFilter.value,
       minAiScore: minAiScoreFilter.value,
@@ -1734,7 +1720,7 @@ const handleBatchAiDiagnosis = async () => {
           filterFavoritesOnly: String(filterFavoritesOnly.value),
           filterShowHidden: String(filterShowHidden.value),
           filterShowBlacklisted: String(filterShowBlacklisted.value),
-          filterMissingBossDetail: String(filterMissingBossDetail.value),
+          filterMissingDetail: String(filterMissingDetail.value),
           headhunterFilter: headhunterFilter.value,
           hrActiveFilter: hrActiveFilter.value,
           minAiScore: String(minAiScoreFilter.value),
@@ -1835,11 +1821,22 @@ const handleBatchOpenUrls = async () => {
     return
   }
 
+  const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min
+  const is51JobPlatform = (plat) => plat === '51job' || plat === '前程无忧'
+  const isZhilianPlatform = (plat) => plat === '智联' || plat === '智联招聘'
+
   // 1. 如果有复选框勾选的职位，优先打开选中的职位
   const hasSelection = selectedJobIds.value.length > 0
+  let rhythmDesc = '程序会以随机间隔（约 1.5 ~ 3.5 秒）依次打开网页，各标签页在加载后保留随机时间（约 2 ~ 4.5 秒）自动关闭'
+  if (is51JobPlatform(platformFilter.value)) {
+    rhythmDesc = '针对 51job 风控策略：仅打开 https://jobs.51job.com/ 开头的链接，每批随机并发打开 2~3 个（间隔 0.9~2.1 秒），页面停留 7~13 秒后关闭，批间冷却 11~22 秒并定期长休眠'
+  } else if (isZhilianPlatform(platformFilter.value)) {
+    rhythmDesc = '针对智联招聘风控策略：以较慢随机间隔（约 4.5 ~ 9 秒）依次打开网页，各标签页停留更长时间（约 6.5 ~ 12 秒）后自动关闭，并定期阶段休眠'
+  }
+
   const confirmMsg = hasSelection
-    ? `准备批量打开已勾选的 ${selectedJobIds.value.length} 个职位原网页。程序会以随机间隔（约 1.5 ~ 3.5 秒）依次打开网页，各标签页在加载后保留随机时间（约 2 ~ 4.5 秒）自动关闭。是否开始？（随时可取消）`
-    : `准备开始批量打开原网页。程序会自动向下翻页并打开网页，每次打开间隔随机（约 1.5 ~ 3.5 秒），标签页会在加载后保留随机时间（约 2 ~ 4.5 秒）自动关闭。是否开始？（随时可点击右上角取消）`
+    ? `准备批量打开已勾选的 ${selectedJobIds.value.length} 个职位原网页。${rhythmDesc}。是否开始？（随时可取消）`
+    : `准备开始批量打开原网页。程序会自动向下翻页并打开网页，${rhythmDesc}。是否开始？（随时可点击右上角取消）`
 
   try {
     await ElMessageBox.confirm(
@@ -1859,13 +1856,30 @@ const handleBatchOpenUrls = async () => {
   batchOpenCancelled.value = false
   let openCount = 0
   let skippedNoUrlCount = 0
+  let skippedNon51JobDomainCount = 0
   let fallbackNotified = false
   let blockedAbort = false
   const processedKeys = new Set()
 
+  // 51job / 智联阶段休眠计数
+  let opened51JobSinceRest = 0
+  let next51JobRestLimit = randInt(5, 8)
+  let openedZhilianSinceRest = 0
+  let nextZhilianRestLimit = randInt(6, 10)
+
+  // 可中断等待：防止长冷却期间点击「取消」还要等十几秒
+  const sleepInterruptible = async (ms) => {
+    let remaining = ms
+    while (remaining > 0 && !batchOpenCancelled.value) {
+      const chunk = Math.min(remaining, 300)
+      await new Promise(resolve => setTimeout(resolve, chunk))
+      remaining -= chunk
+    }
+  }
+
   // 未抓取详情筛选下，随着已打开职位入库，服务端队列前移，需始终拉取 page=1 去重，防止 page++ 跳页漏开
   const fetchNextBatchForOpen = async () => {
-    if (filterMissingBossDetail.value && platformFilter.value === 'Boss直聘') {
+    if (filterMissingDetail.value) {
       const params = new URLSearchParams({
         page: '1',
         pageSize: String(pageSize.value),
@@ -1875,7 +1889,7 @@ const handleBatchOpenUrls = async () => {
         filterFavoritesOnly: String(filterFavoritesOnly.value),
         filterShowHidden: String(filterShowHidden.value),
         filterShowBlacklisted: String(filterShowBlacklisted.value),
-        filterMissingBossDetail: 'true',
+        filterMissingDetail: 'true',
         headhunterFilter: headhunterFilter.value,
         hrActiveFilter: hrActiveFilter.value,
         minAiScore: String(minAiScoreFilter.value),
@@ -1912,6 +1926,46 @@ const handleBatchOpenUrls = async () => {
     return await loadNextPage()
   }
 
+  const openSingleCandidate = async (job, closeDelay) => {
+    const cardElement = document.getElementById(`job-card-${job.jobId}`)
+    if (cardElement) {
+      cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+
+    const originalUrl = resolveJobOriginalUrl(job)
+    if (!originalUrl) {
+      skippedNoUrlCount++
+      return { skipped: true }
+    }
+
+    if (is51JobPlatform(job.platform) && !originalUrl.startsWith('https://jobs.51job.com/')) {
+      skippedNon51JobDomainCount++
+      return { skipped: true }
+    }
+
+    const openRes = await openJobUrlWithBridge(originalUrl, closeDelay)
+    if (!openRes.opened) {
+      blockedAbort = true
+      ElMessage.error(
+        openRes.invalidated
+          ? '检测到浏览器扩展刚刚重载，请先刷新当前页面 (F5) 后再点击批量打开！'
+          : '未能打开详情页面：未检测到扩展后台响应，且浏览器拦截了新标签页弹窗。请确认已启用「统一招聘数据提取助手」并刷新本页，或在地址栏允许本站弹窗。'
+      )
+      return { aborted: true }
+    }
+
+    openCount++
+    if (openRes.mode === 'window_open' && !fallbackNotified) {
+      fallbackNotified = true
+      ElMessage.warning(
+        openRes.invalidated
+          ? '检测到扩展刚重载，已自动切换为浏览器新标签页打开（刷新本页可恢复后台静默打开）'
+          : '未检测到扩展后台静默通道，已自动切换为浏览器新标签页打开'
+      )
+    }
+    return { opened: true }
+  }
+
   while (!batchOpenCancelled.value) {
     const jobsToOpen = jobList.value.filter(job => {
       const key = job.id || job.jobId
@@ -1921,49 +1975,79 @@ const handleBatchOpenUrls = async () => {
     })
     
     if (jobsToOpen.length > 0) {
-      const job = jobsToOpen[0]
-      const key = job.id || job.jobId
-      processedKeys.add(key)
+      const firstJob = jobsToOpen[0]
 
-      // 依托页面上的卡片：滚动到该卡片位置
-      const cardElement = document.getElementById(`job-card-${job.jobId}`)
-      if (cardElement) {
-        cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }
+      // 51job 专属风控节奏：一次性打开 2~3 个（仅限 https://jobs.51job.com/ 开头），停留 7~13 秒再关闭，批间长冷却
+      if (is51JobPlatform(firstJob.platform)) {
+        const targetBatchSize = randInt(2, 3)
+        let batchOpened = 0
 
-      const originalUrl = resolveJobOriginalUrl(job)
-      if (!originalUrl) {
-        skippedNoUrlCount++
+        for (const candidate of jobsToOpen) {
+          if (batchOpenCancelled.value || batchOpened >= targetBatchSize) break
+          if (!is51JobPlatform(candidate.platform)) break
+
+          const key = candidate.id || candidate.jobId
+          processedKeys.add(key)
+
+          const closeDelay = randInt(7000, 13000)
+          const res = await openSingleCandidate(candidate, closeDelay)
+          if (res.aborted) break
+          if (res.skipped) continue
+
+          batchOpened++
+          opened51JobSinceRest++
+
+          if (batchOpened < targetBatchSize && !batchOpenCancelled.value) {
+            await sleepInterruptible(randInt(900, 2100))
+          }
+        }
+
+        if (blockedAbort || batchOpenCancelled.value) break
+
+        if (batchOpened > 0) {
+          if (opened51JobSinceRest >= next51JobRestLimit) {
+            opened51JobSinceRest = 0
+            next51JobRestLimit = randInt(5, 8)
+            const restMs = randInt(25000, 42000)
+            ElMessage.info(`51job 防风控阶段休眠 ${Math.round(restMs / 1000)} 秒...`)
+            await sleepInterruptible(restMs)
+          } else {
+            const batchCooldown = batchOpened >= 2 ? randInt(11000, 22000) : randInt(5500, 10500)
+            await sleepInterruptible(batchCooldown)
+          }
+        }
         continue
       }
 
-      // 随机关闭时间：2000ms ~ 4500ms（2 ~ 4.5 秒，时间不要太久）
-      const closeDelay = Math.floor(Math.random() * (4500 - 2000 + 1)) + 2000
-      const openRes = await openJobUrlWithBridge(originalUrl, closeDelay)
+      // 智联 & 其他平台单条打开逻辑
+      const key = firstJob.id || firstJob.jobId
+      processedKeys.add(key)
 
-      if (!openRes.opened) {
-        blockedAbort = true
-        ElMessage.error(
-          openRes.invalidated
-            ? '检测到浏览器扩展刚刚重载，请先刷新当前页面 (F5) 后再点击批量打开！'
-            : '未能打开详情页面：未检测到扩展后台响应，且浏览器拦截了新标签页弹窗。请确认已启用「统一招聘数据提取助手」并刷新本页，或在地址栏允许本站弹窗。'
-        )
-        break
-      }
+      const isZhilian = isZhilianPlatform(firstJob.platform)
+      const closeDelay = isZhilian ? randInt(6500, 12000) : randInt(2000, 4500)
+      const res = await openSingleCandidate(firstJob, closeDelay)
+      if (res.aborted) break
+      if (res.skipped) continue
 
-      openCount++
-      if (openRes.mode === 'window_open' && !fallbackNotified) {
-        fallbackNotified = true
-        ElMessage.warning(
-          openRes.invalidated
-            ? '检测到扩展刚重载，已自动切换为浏览器新标签页打开（刷新本页可恢复后台静默打开）'
-            : '未检测到扩展后台静默通道，已自动切换为浏览器新标签页打开'
-        )
+      if (isZhilian) {
+        openedZhilianSinceRest++
+        if (openedZhilianSinceRest >= nextZhilianRestLimit) {
+          openedZhilianSinceRest = 0
+          nextZhilianRestLimit = randInt(6, 10)
+          const restMs = randInt(18000, 32000)
+          ElMessage.info(`智联招聘防风控阶段休眠 ${Math.round(restMs / 1000)} 秒...`)
+          await sleepInterruptible(restMs)
+        } else {
+          let openInterval = randInt(4500, 9000)
+          if (Math.random() < 0.25) {
+            openInterval += randInt(2000, 4000)
+          }
+          await sleepInterruptible(openInterval)
+        }
+      } else {
+        // Boss 直聘 / 猎聘等保持原有节奏：1500ms ~ 3500ms
+        await sleepInterruptible(randInt(1500, 3500))
       }
-      
-      // 等待随机间隔后再打开下一个：1500ms ~ 3500ms（1.5 ~ 3.5 秒，时间不要太久且有随机抖动）
-      const openInterval = Math.floor(Math.random() * (3500 - 1500 + 1)) + 1500
-      await new Promise(resolve => setTimeout(resolve, openInterval))
     } else {
       if (hasSelection) {
         break
@@ -1975,7 +2059,7 @@ const handleBatchOpenUrls = async () => {
           if (jobList.value.length === prevLen) {
             break
           }
-          await new Promise(resolve => setTimeout(resolve, 500))
+          await sleepInterruptible(500)
         } catch (e) {
           console.error('加载下一页失败', e)
           break
@@ -1990,7 +2074,10 @@ const handleBatchOpenUrls = async () => {
   if (blockedAbort) {
     return
   }
-  const skipTip = skippedNoUrlCount > 0 ? `（跳过 ${skippedNoUrlCount} 个无链接职位）` : ''
+  const skipParts = []
+  if (skippedNoUrlCount > 0) skipParts.push(`跳过 ${skippedNoUrlCount} 个无链接职位`)
+  if (skippedNon51JobDomainCount > 0) skipParts.push(`过滤 ${skippedNon51JobDomainCount} 个非 https://jobs.51job.com/ 链接`)
+  const skipTip = skipParts.length > 0 ? `（${skipParts.join('，')}）` : ''
   if (batchOpenCancelled.value) {
     ElMessage.info(`批量打开已取消。本次共打开了 ${openCount} 个网页${skipTip}。`)
   } else if (openCount > 0) {
