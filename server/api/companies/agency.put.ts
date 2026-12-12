@@ -1,4 +1,10 @@
 import { getPrisma } from '#prisma'
+import {
+  VALID_ENTITY_TYPES,
+  type CanonicalEntityType,
+  parseLockedFields,
+  recomputeCanonicalProfile
+} from '../../utils/canonicalCompany'
 
 function isSourceDataHeadhunter(job: { platform: string; rawData: string }): boolean {
   if (!job.rawData) return false
@@ -24,16 +30,76 @@ export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
   const body = await readBody(event)
 
-  const { companyName, isAgency } = body
+  const canonicalId = body?.canonicalId ? String(body.canonicalId).trim() : ''
+  const companyName = body?.companyName ? String(body.companyName).trim() : ''
+  const requestedEntityType = body?.entityType ? String(body.entityType).trim() as CanonicalEntityType : null
 
-  if (!companyName) {
-    return { success: false, error: 'companyName is required' }
+  if (!canonicalId && !companyName) {
+    return { success: false, error: 'canonicalId or companyName is required' }
   }
 
-  const agencyFlag = Boolean(isAgency)
+  const targetEntityType: CanonicalEntityType =
+    requestedEntityType && VALID_ENTITY_TYPES.includes(requestedEntityType)
+      ? requestedEntityType
+      : (Boolean(body.isAgency) ? 'agency' : 'employer')
+  const agencyFlag = targetEntityType === 'agency'
 
   try {
-    // 查找是否存在该公司的记录
+    // 1. 若关联了 CanonicalCompany，则更新主表 entityType 并自动锁定该字段防覆盖
+    if (canonicalId) {
+      const canonical = await prisma.canonicalCompany.findUnique({
+        where: { id: canonicalId }
+      })
+      if (canonical) {
+        const lockedSet = parseLockedFields(canonical.lockedFields)
+        lockedSet.add('entityType')
+
+        await prisma.canonicalCompany.update({
+          where: { id: canonicalId },
+          data: {
+            entityType: targetEntityType,
+            lockedFields: JSON.stringify(Array.from(lockedSet)),
+            isVerified: true,
+            ...(agencyFlag && !lockedSet.has('industry') ? { industry: '人力资源服务' } : {}),
+            updatedAt: new Date()
+          }
+        })
+
+        // 同步更新归属于该主表的所有平台明细 isAgency 状态
+        await prisma.company.updateMany({
+          where: { canonicalId },
+          data: {
+            isAgency: agencyFlag,
+            ...(agencyFlag ? { industry: '人力资源服务' } : {})
+          }
+        })
+
+        // 仅当切换为纯猎头或切回直招时，级联处理非源数据实锤职位；mixed 模式保留各职位原状
+        if (targetEntityType === 'agency') {
+          await prisma.job.updateMany({
+            where: { canonicalId },
+            data: { isHeadhunter: true }
+          })
+        } else if (targetEntityType === 'employer') {
+          const jobs = await prisma.job.findMany({
+            where: { canonicalId },
+            select: { id: true, platform: true, rawData: true }
+          })
+          const revertIds = jobs.filter(j => !isSourceDataHeadhunter(j)).map(j => j.id)
+          if (revertIds.length > 0) {
+            await prisma.job.updateMany({
+              where: { id: { in: revertIds } },
+              data: { isHeadhunter: false }
+            })
+          }
+        }
+
+        await recomputeCanonicalProfile(prisma, canonicalId)
+        return { success: true, entityType: targetEntityType }
+      }
+    }
+
+    // 2. 向后兼容：按 companyName 操作未回填记录
     const existingCompanies = await prisma.company.findMany({
       where: {
         OR: [
@@ -44,13 +110,8 @@ export default defineEventHandler(async (event) => {
     })
 
     if (existingCompanies.length > 0) {
-      // 存在则更新所有匹配的记录
-      const updateData: any = {
-        isAgency: agencyFlag
-      }
-      if (agencyFlag) {
-        updateData.industry = '人力资源服务'
-      }
+      const updateData: any = { isAgency: agencyFlag }
+      if (agencyFlag) updateData.industry = '人力资源服务'
       await prisma.company.updateMany({
         where: {
           OR: [
@@ -61,7 +122,6 @@ export default defineEventHandler(async (event) => {
         data: updateData
       })
     } else {
-      // 不存在则创建一条新的壳记录
       await prisma.company.create({
         data: {
           companyName: companyName,
@@ -72,9 +132,7 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 级联同步职位（源数据为主，手动标记为补充）：
     if (agencyFlag) {
-      // 补充生效：将该公司名下所有职位同步标记为代招职位
       await prisma.job.updateMany({
         where: {
           OR: [
@@ -82,12 +140,9 @@ export default defineEventHandler(async (event) => {
             { companyFullName: companyName }
           ]
         },
-        data: {
-          isHeadhunter: true
-        }
+        data: { isHeadhunter: true }
       })
-    } else {
-      // 撤销手动标记：仅还原非源数据实锤的职位（保护源数据判定的真实代招职位）
+    } else if (targetEntityType === 'employer') {
       const jobs = await prisma.job.findMany({
         where: {
           OR: [
@@ -95,20 +150,9 @@ export default defineEventHandler(async (event) => {
             { companyFullName: companyName }
           ]
         },
-        select: {
-          id: true,
-          platform: true,
-          rawData: true
-        }
+        select: { id: true, platform: true, rawData: true }
       })
-
-      const revertJobIds: string[] = []
-      for (const j of jobs) {
-        if (!isSourceDataHeadhunter(j)) {
-          revertJobIds.push(j.id)
-        }
-      }
-
+      const revertJobIds = jobs.filter(j => !isSourceDataHeadhunter(j)).map(j => j.id)
       if (revertJobIds.length > 0) {
         await prisma.job.updateMany({
           where: { id: { in: revertJobIds } },
@@ -117,7 +161,7 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    return { success: true }
+    return { success: true, entityType: targetEntityType }
   } catch (error: any) {
     return { success: false, error: error.message }
   }

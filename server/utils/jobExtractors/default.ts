@@ -3,6 +3,7 @@ import { cleanCompanyName, resolveCompanyFullName, isCorporateName, safeUpdateCo
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
+import { syncJobCanonicalAfterSave } from '../canonicalCompany'
 
 export const processDefaultJob: JobProcessor = async (job, platform, prisma) => {
   const jobId = job.jobId || job['职位ID'] || ''
@@ -187,6 +188,10 @@ export const processDefaultJob: JobProcessor = async (job, platform, prisma) => 
       }
     }
   }
+
+  await syncJobCanonicalAfterSave(prisma, savedJob).catch((err) => {
+    console.error('[processDefaultJob] syncJobCanonicalAfterSave error:', err)
+  })
 
   return savedJob
 }

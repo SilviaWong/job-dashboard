@@ -64,8 +64,10 @@
             <div style="display: flex; align-items: center; gap: 8px;">
               <span style="font-size: 13px; color: #606266;">类型:</span>
               <el-radio-group v-model="agencyFilter" size="small" @change="handleFilterChange">
-                <el-radio-button value="direct">直招</el-radio-button>
-                <el-radio-button value="agency">代招</el-radio-button>
+                <el-radio-button value="direct">用人企业</el-radio-button>
+                <el-radio-button value="employer">纯直招</el-radio-button>
+                <el-radio-button value="mixed">混合型</el-radio-button>
+                <el-radio-button value="agency">猎头/代招</el-radio-button>
                 <el-radio-button value="all">全部</el-radio-button>
               </el-radio-group>
             </div>
@@ -102,6 +104,24 @@
       </template>
 
       <div v-loading="loading">
+        <!-- 存量数据一键归并提示条 -->
+        <el-alert
+          v-if="unlinkedCount > 0"
+          type="info"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 14px;"
+        >
+          <template #title>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+              <span>检测到 <strong>{{ unlinkedCount }}</strong> 条历史企业/职位记录尚未完成跨平台统一归并（信用代码/别名对齐与猎头甲方关联）。</span>
+              <el-button type="primary" size="small" :loading="backfilling" @click="runBackfill">
+                ✨ 一键归并历史数据
+              </el-button>
+            </div>
+          </template>
+        </el-alert>
+
         <div style="margin-bottom: 15px; color: #606266; font-size: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
             <span>{{ currentViewTabInfo.desc }} · 共 <strong>{{ totalCompanies }}</strong> 家企业</span>
@@ -125,8 +145,8 @@
         <el-collapse v-if="companies.length > 0">
           <el-collapse-item 
             v-for="company in companies" 
-            :key="company.companyName"
-            :name="company.companyName"
+            :key="company.canonicalId || company.companyName"
+            :name="company.canonicalId || company.companyName"
           >
             <template #title>
               <div class="company-title-wrapper">
@@ -148,18 +168,29 @@
                       ({{ company.brandName }})
                     </span>
                   </span>
-                  <el-tag size="small" v-if="company.isAgency" type="danger" effect="plain" style="margin-left: 6px;">
+                  <el-tag size="small" v-if="company.entityType === 'agency' || company.isAgency" type="danger" effect="plain" style="margin-left: 6px;">
                     🤝 猎头/代招
                   </el-tag>
-                  <el-switch
-                    v-model="company.isAgency"
-                    inline-prompt
-                    active-text="代招/猎头"
-                    inactive-text="直招"
-                    style="margin-left: 10px; margin-right: 10px;"
-                    @change="toggleAgency(company)"
+                  <el-tag size="small" v-else-if="company.entityType === 'mixed'" type="warning" effect="plain" style="margin-left: 6px;">
+                    🔀 混合(直招+代招)
+                  </el-tag>
+                  <el-tag size="small" v-if="company.isVerified && company.creditCode" type="success" effect="plain" style="margin-left: 4px;" :title="'统一社会信用代码：' + company.creditCode">
+                    ✓ 工商认证
+                  </el-tag>
+                  <el-tag size="small" v-if="company.isLocked || (company.lockedFields && company.lockedFields.length > 0)" type="info" effect="plain" style="margin-left: 4px;" title="已人工锁定部分档案字段，同步时不被覆盖">
+                    🔒 已锁定
+                  </el-tag>
+                  <el-select
+                    :model-value="company.entityType || (company.isAgency ? 'agency' : 'employer')"
+                    size="small"
+                    style="width: 96px; margin-left: 8px; margin-right: 6px;"
+                    @change="(val) => changeEntityType(company, val)"
                     @click.stop
-                  />
+                  >
+                    <el-option label="直招" value="employer" />
+                    <el-option label="混合" value="mixed" />
+                    <el-option label="猎头" value="agency" />
+                  </el-select>
                   <!-- 职位所在城市标签 -->
                   <el-tag 
                     v-if="company.cities && company.cities.length > 0" 
@@ -178,6 +209,9 @@
                   </el-tag>
                   <el-tag size="small" :type="company.activeJobsCount > 0 ? 'success' : 'info'" effect="dark" style="margin-left: 4px;">
                     <span v-if="company.activeJobsCount > 0">🔥 {{ company.activeJobsCount }} 活跃 / </span>共 {{ company.jobs?.length || 0 }} 岗
+                  </el-tag>
+                  <el-tag v-if="!company.isAgency && company.headhunterChannelCount > 0" size="small" type="warning" effect="light" style="margin-left: 4px;" title="通过猎头渠道代招该企业的岗位数量">
+                    🤝 +{{ company.headhunterChannelCount }} 猎头代招
                   </el-tag>
                   <el-tag v-if="company.favoritedCount > 0" size="small" type="warning" effect="light">
                     ⭐ {{ company.favoritedCount }} 已收藏
@@ -199,13 +233,25 @@
                       {{ plat }} <span v-if="company.platformStats?.[plat]?.total">({{ company.platformStats[plat].total }}<span v-if="company.isAgency && company.platformStats[plat].headhunter">·代招</span>)</span>
                     </el-tag>
                   </div>
+                  <el-button
+                    v-if="company.canonicalId"
+                    size="small"
+                    type="info"
+                    plain
+                    round
+                    style="margin-left: 8px;"
+                    title="将该重复企业合并至另一家标准企业，并自动沉淀别名"
+                    @click.stop="openMergeDialog(company)"
+                  >
+                    🔗 合并
+                  </el-button>
                   <!-- 打开画像与趋势弹窗 -->
                   <el-button
                     size="small"
                     type="primary"
                     plain
                     round
-                    style="margin-left: 10px;"
+                    style="margin-left: 6px;"
                     @click.stop="openAnalyticsModal(company)"
                   >
                     📈 招聘画像与趋势
@@ -254,7 +300,7 @@
                   style="margin-left: auto;" 
                   @click.stop="openAnalyticsModal(company)"
                 >
-                  查看月度趋势折线与技能画像 →
+                  查看多平台对比与技能画像 →
                 </el-button>
               </div>
 
@@ -299,6 +345,56 @@
                   </div>
                 </div>
               </div>
+
+              <!-- 猎头代招渠道岗位区（反向汇聚至目标甲方企业的统一出口） -->
+              <div
+                v-if="!company.isAgency && company.headhunterChannelJobs && company.headhunterChannelJobs.length > 0"
+                class="headhunter-channel-section"
+              >
+                <div class="headhunter-channel-header">
+                  <span>🤝 猎头代招渠道岗位（共 {{ company.headhunterChannelJobs.length }} 岗，由外部猎头代理招聘该企业）</span>
+                </div>
+                <div class="job-card-grid">
+                  <div
+                    class="job-card job-card-hh-channel"
+                    :class="{ 'is-expired': job.status === 'expired' || job.status === 'closed', 'is-hidden': job.isHidden }"
+                    v-for="job in company.headhunterChannelJobs"
+                    :key="'hh-' + job.jobId"
+                    @click="viewDetails(job)"
+                  >
+                    <div class="job-card-header">
+                      <h3 class="job-title" :title="job.title">
+                        {{ job.title }}
+                      </h3>
+                      <div class="job-salary-score">
+                        <span class="job-salary">{{ job.salary }}</span>
+                        <span v-if="job.aiResult" class="inline-score-badge" :style="getScoreStyle(job.aiResult.score)">
+                          <el-icon style="margin-right: 4px; font-size: 13px;"><Bot /></el-icon>{{ job.aiResult.score }}分 · {{ job.aiResult.matchLevel }}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="job-card-info">
+                      {{ [job.normalizedData?.city, job.normalizedData?.area].filter(Boolean).join('·') }} | {{ job.normalizedData?.experience || '不限' }} | {{ job.normalizedData?.degree || '不限' }}
+                    </div>
+                    <div class="job-card-tags">
+                      <el-tag size="small" color="#fff7ed" style="color: #c2410c; border: 1px solid #fed7aa; padding: 0 6px; height: 20px; line-height: 20px;">
+                        猎头代理：{{ job.publisherCompanyName || job.companyName }}
+                      </el-tag>
+                      <span class="job-tag" v-for="(t, idx) in (job.tags || []).slice(0, 4)" :key="idx">{{ t }}</span>
+                    </div>
+                    <div class="job-card-footer">
+                      <div class="job-hr">
+                        <span v-if="job.normalizedData?.hrName">{{ job.normalizedData.hrName }}</span>
+                        <span v-if="job.normalizedData?.hrPosition">{{ job.normalizedData.hrName ? ' · ' : '' }}{{ job.normalizedData.hrPosition }}</span>
+                      </div>
+                      <div class="job-meta" style="display: flex; align-items: center; gap: 8px;">
+                        <span class="job-date">{{ formatDate(job.normalizedData?.updateDate) }}</span>
+                        <el-tag size="small" :type="getPlatformType(job.platform)">{{ job.platform }}</el-tag>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </el-collapse-item>
         </el-collapse>
@@ -319,10 +415,69 @@
       </div>
     </el-card>
 
+    <!-- 合并重复企业弹窗 -->
+    <el-dialog
+      v-model="mergeDialogVisible"
+      title="🔗 合并重复企业到统一出口"
+      width="560px"
+      destroy-on-close
+    >
+      <div v-if="mergeSourceCompany" class="merge-dialog-body">
+        <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 16px;">
+          <template #title>
+            合并后，源企业的 4 平台明细、职位、背调笔记将全部迁移至目标企业，源企业名称自动沉淀为历史别名（后续抓取不再分裂）。
+          </template>
+        </el-alert>
+        <div class="merge-source-box">
+          <div class="merge-label">待合并的源企业（合并后将归入目标）：</div>
+          <div class="merge-source-name">
+            {{ mergeSourceCompany.companyFullName || mergeSourceCompany.companyName }}
+            <el-tag v-if="mergeSourceCompany.brandName" size="small" type="info" style="margin-left: 6px;">
+              {{ mergeSourceCompany.brandName }}
+            </el-tag>
+          </div>
+        </div>
+        <div style="margin-top: 16px;">
+          <div class="merge-label">选择目标标准企业：</div>
+          <el-select
+            v-model="mergeTargetId"
+            filterable
+            remote
+            reserve-keyword
+            clearable
+            placeholder="输入目标企业全称、简称或信用代码搜索..."
+            :remote-method="searchMergeTargets"
+            :loading="mergeSearchLoading"
+            style="width: 100%;"
+          >
+            <el-option
+              v-for="item in mergeTargetOptions"
+              :key="item.id"
+              :label="item.companyFullName || item.canonicalName"
+              :value="item.id"
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                <span>{{ item.companyFullName || item.canonicalName }}</span>
+                <span style="font-size: 12px; color: #94a3b8;">
+                  {{ item.creditCode ? '✓ 信用代码' : '' }} {{ item._count?.publishedJobs || 0 }}岗
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="mergeDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="merging" :disabled="!mergeTargetId" @click="confirmMerge">
+          确认合并并沉淀别名
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 模态框组件 -->
     <JobDetailDrawer ref="jobDetailDrawerRef" @status-changed="handleJobStatusChange" />
     <CompanyCompareModal ref="compareModalRef" />
-    <CompanyAnalyticsModal ref="analyticsModalRef" />
+    <CompanyAnalyticsModal ref="analyticsModalRef" @updated="fetchCompanies" />
   </div>
 </template>
 
@@ -527,20 +682,113 @@ const handleJobStatusChange = (jobData, status) => {
   }
 }
 
-const toggleAgency = async (company) => {
+const unlinkedCount = ref(0)
+const backfilling = ref(false)
+const mergeDialogVisible = ref(false)
+const mergeSourceCompany = ref(null)
+const mergeTargetId = ref('')
+const mergeTargetOptions = ref([])
+const mergeSearchLoading = ref(false)
+const merging = ref(false)
+
+const runBackfill = async () => {
+  backfilling.value = true
+  try {
+    const res = await $fetch('/api/companies/backfill', { method: 'POST' })
+    if (res?.success) {
+      ElMessage.success(res.message || '历史数据归并完成')
+      unlinkedCount.value = 0
+      await fetchCompanies()
+    } else {
+      ElMessage.error(res?.error || '归并失败')
+    }
+  } catch (error) {
+    console.error('Failed to run backfill:', error)
+    ElMessage.error('历史数据归并失败')
+  } finally {
+    backfilling.value = false
+  }
+}
+
+const openMergeDialog = async (company) => {
+  mergeSourceCompany.value = company
+  mergeTargetId.value = ''
+  mergeTargetOptions.value = []
+  mergeDialogVisible.value = true
+  await searchMergeTargets(company.brandName || company.companyName || '')
+}
+
+const searchMergeTargets = async (keyword) => {
+  mergeSearchLoading.value = true
+  try {
+    const res = await $fetch('/api/companies', {
+      params: {
+        mode: 'options',
+        query: keyword || '',
+        excludeId: mergeSourceCompany.value?.canonicalId || ''
+      }
+    })
+    if (res?.success) {
+      mergeTargetOptions.value = res.data || []
+    }
+  } catch (error) {
+    console.error('Failed to search merge targets:', error)
+  } finally {
+    mergeSearchLoading.value = false
+  }
+}
+
+const confirmMerge = async () => {
+  if (!mergeSourceCompany.value?.canonicalId || !mergeTargetId.value) return
+  merging.value = true
+  try {
+    const res = await $fetch('/api/companies/merge', {
+      method: 'POST',
+      body: {
+        sourceCanonicalId: mergeSourceCompany.value.canonicalId,
+        targetCanonicalId: mergeTargetId.value
+      }
+    })
+    if (res?.success) {
+      ElMessage.success(res.message || '合并成功')
+      mergeDialogVisible.value = false
+      await fetchCompanies()
+    } else {
+      ElMessage.error(res?.error || '合并失败')
+    }
+  } catch (error) {
+    console.error('Failed to merge companies:', error)
+    ElMessage.error('合并失败')
+  } finally {
+    merging.value = false
+  }
+}
+
+const changeEntityType = async (company, newType) => {
+  const prevType = company.entityType || (company.isAgency ? 'agency' : 'employer')
+  company.entityType = newType
+  company.isAgency = newType === 'agency'
   try {
     const res = await $fetch('/api/companies/agency', {
       method: 'PUT',
       body: {
+        canonicalId: company.canonicalId || undefined,
         companyName: company.companyName,
-        isAgency: company.isAgency
+        entityType: newType,
+        isAgency: newType === 'agency'
       }
     })
     if (res.success) {
-      ElMessage.success(company.isAgency ? '已标记为代招/猎头' : '已标记为直招')
-      // 优化：在非 "all" 筛选下就地从当前列表中移除该企业，保留当前滚动高度与已加载内容
-      if (agencyFilter.value !== 'all') {
-        const index = companies.value.findIndex(c => c.companyName === company.companyName)
+      const labelMap = { employer: '直招企业', mixed: '混合型企业', agency: '猎头/代招机构' }
+      ElMessage.success(`已锁定为「${labelMap[newType] || newType}」`)
+      // 按当前筛选条件决定是否从视图中移除
+      const shouldHide =
+        (agencyFilter.value === 'direct' && newType === 'agency') ||
+        (agencyFilter.value === 'employer' && newType !== 'employer') ||
+        (agencyFilter.value === 'mixed' && newType !== 'mixed') ||
+        (agencyFilter.value === 'agency' && newType !== 'agency')
+      if (shouldHide) {
+        const index = companies.value.findIndex(c => (c.canonicalId || c.companyName) === (company.canonicalId || company.companyName))
         if (index !== -1) {
           companies.value.splice(index, 1)
           totalCompanies.value = Math.max(0, totalCompanies.value - 1)
@@ -548,12 +796,14 @@ const toggleAgency = async (company) => {
       }
     } else {
       ElMessage.error(res.error || '更新失败')
-      company.isAgency = !company.isAgency
+      company.entityType = prevType
+      company.isAgency = prevType === 'agency'
     }
   } catch (error) {
-    console.error('Failed to toggle agency:', error)
+    console.error('Failed to change entityType:', error)
     ElMessage.error('更新失败')
-    company.isAgency = !company.isAgency
+    company.entityType = prevType
+    company.isAgency = prevType === 'agency'
   }
 }
 
@@ -578,6 +828,7 @@ const fetchCompanies = async () => {
     if (res.success) {
       companies.value = res.data || []
       totalCompanies.value = res.total || 0
+      unlinkedCount.value = res.unlinkedCount || 0
       if (res.tabCounts) {
         tabCounts.value = res.tabCounts
       }
@@ -946,5 +1197,46 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.headhunter-channel-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed #fed7aa;
+}
+
+.headhunter-channel-header {
+  font-size: 13px;
+  font-weight: 600;
+  color: #c2410c;
+  background: #fff7ed;
+  border: 1px solid #ffedd5;
+  border-radius: 6px;
+  padding: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.job-card-hh-channel {
+  border-color: #fed7aa;
+  background: #fffbf5;
+}
+
+.merge-source-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.merge-label {
+  font-size: 13px;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.merge-source-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1e293b;
 }
 </style>

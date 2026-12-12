@@ -334,6 +334,8 @@ export default defineEventHandler(async (event) => {
       hrName: true,
       hrPosition: true,
       isHeadhunter: true,
+      canonicalId: true,
+      clientCanonicalId: true,
       clientCompanyName: true,
       clientIndustry: true,
       clientScale: true,
@@ -444,7 +446,27 @@ export default defineEventHandler(async (event) => {
     })
     const aiResultMap = Object.fromEntries(aiResults.map(a => [a.jobId, a]))
 
-    // Extract unique company queries based on name and platform
+    // Batch query CanonicalCompany golden records for current page jobs
+    const pageCanonicalIds = Array.from(new Set(jobs.map(j => j.canonicalId).filter((id): id is string => Boolean(id))))
+    const canonicalCompanies = pageCanonicalIds.length > 0 ? await prisma.canonicalCompany.findMany({
+      where: { id: { in: pageCanonicalIds } },
+      select: {
+        id: true,
+        canonicalName: true,
+        companyFullName: true,
+        brandName: true,
+        entityType: true,
+        industry: true,
+        scale: true,
+        stage: true,
+        companyType: true,
+        creditCode: true,
+        logo: true
+      }
+    }) : []
+    const canonicalMap = Object.fromEntries(canonicalCompanies.map(c => [c.id, c]))
+
+    // Extract unique company queries based on name and platform (fallback for unlinked jobs)
     const companyQueries = jobs
       .filter(j => j.companyName && j.platform)
       .map(j => ({ companyName: j.companyName, sourcePlatform: j.platform }));
@@ -534,7 +556,24 @@ export default defineEventHandler(async (event) => {
         } catch (e) { }
       }
 
-      const companyInfo = companyMap[`${job.platform}_${job.companyName}`] || null;
+      const rawCompanyInfo = companyMap[`${job.platform}_${job.companyName}`] || null;
+      const canonicalInfo = job.canonicalId ? (canonicalMap[job.canonicalId] || null) : null;
+      const companyInfo = canonicalInfo
+        ? {
+            ...(rawCompanyInfo || {}),
+            canonicalId: canonicalInfo.id,
+            companyName: canonicalInfo.canonicalName,
+            companyFullName: canonicalInfo.companyFullName || rawCompanyInfo?.companyFullName || job.companyFullName,
+            entityType: canonicalInfo.entityType,
+            isAgency: canonicalInfo.entityType === 'agency',
+            industry: canonicalInfo.industry || rawCompanyInfo?.industry || null,
+            scale: canonicalInfo.scale || rawCompanyInfo?.scale || null,
+            stage: canonicalInfo.stage || rawCompanyInfo?.stage || null,
+            companyType: canonicalInfo.companyType || rawCompanyInfo?.companyType || null,
+            creditCode: canonicalInfo.creditCode || rawCompanyInfo?.creditCode || null,
+            logo: canonicalInfo.logo || rawCompanyInfo?.logo || null
+          }
+        : rawCompanyInfo;
       const isEffectiveAgency = !!(job.isHeadhunter || companyInfo?.isAgency);
       let compIndustry = isEffectiveAgency ? '人力资源服务' : (companyInfo?.industry || '');
 
@@ -547,7 +586,7 @@ export default defineEventHandler(async (event) => {
         companyStage: isEffectiveAgency ? '' : (companyInfo?.stage || ''),
         companyScale: isEffectiveAgency ? '' : (companyInfo?.scale || ''),
         brandName: job.companyName,
-        companyFullName: job.companyFullName || job.companyName,
+        companyFullName: companyInfo?.companyFullName || job.companyFullName || job.companyName,
         companyId: job.companyId || '',
         hrName: cleanField(job.hrName),
         hrPosition: cleanField(job.hrPosition),
