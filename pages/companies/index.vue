@@ -114,7 +114,7 @@
         >
           <template #title>
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
-              <span>检测到 <strong>{{ unlinkedCount }}</strong> 条历史企业/职位记录尚未完成跨平台统一归并（信用代码/别名对齐与猎头甲方关联）。</span>
+              <span>检测到 <strong>{{ unlinkedCount }}</strong> 条历史企业/职位记录尚未完成跨平台统一归并（信用代码/全称/别名对齐）。</span>
               <el-button type="primary" size="small" :loading="backfilling" @click="runBackfill">
                 ✨ 一键归并历史数据
               </el-button>
@@ -197,9 +197,6 @@
                   </el-tag>
                   <el-tag size="small" :type="company.activeJobsCount > 0 ? 'success' : 'info'" effect="dark" style="margin-left: 4px;">
                     <span v-if="company.activeJobsCount > 0">🔥 {{ company.activeJobsCount }} 活跃 / </span>共 {{ company.jobs?.length || 0 }} 岗
-                  </el-tag>
-                  <el-tag v-if="!company.isAgency && company.headhunterChannelCount > 0" size="small" type="warning" effect="light" style="margin-left: 4px;" title="通过猎头渠道代招该企业的岗位数量">
-                    🤝 +{{ company.headhunterChannelCount }} 猎头代招
                   </el-tag>
                   <el-tag v-if="company.isBlacklisted" size="small" type="danger" effect="dark">
                     ⛔ 黑名单
@@ -326,56 +323,6 @@
                     <div class="job-meta" style="display: flex; align-items: center; gap: 8px;">
                       <span class="job-date">{{ formatDate(job.normalizedData?.updateDate) }}</span>
                       <el-tag size="small" :type="getPlatformType(job.platform)">{{ job.platform }}</el-tag>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 猎头代招渠道岗位区（反向汇聚至目标甲方企业的统一出口） -->
-              <div
-                v-if="!company.isAgency && company.headhunterChannelJobs && company.headhunterChannelJobs.length > 0"
-                class="headhunter-channel-section"
-              >
-                <div class="headhunter-channel-header">
-                  <span>🤝 猎头代招渠道岗位（共 {{ company.headhunterChannelJobs.length }} 岗，由外部猎头代理招聘该企业）</span>
-                </div>
-                <div class="job-card-grid">
-                  <div
-                    class="job-card job-card-hh-channel"
-                    :class="{ 'is-expired': job.status === 'expired' || job.status === 'closed', 'is-hidden': job.isHidden }"
-                    v-for="job in company.headhunterChannelJobs"
-                    :key="'hh-' + job.jobId"
-                    @click="viewDetails(job)"
-                  >
-                    <div class="job-card-header">
-                      <h3 class="job-title" :title="job.title">
-                        {{ job.title }}
-                      </h3>
-                      <div class="job-salary-score">
-                        <span class="job-salary">{{ job.salary }}</span>
-                        <span v-if="job.aiResult" class="inline-score-badge" :style="getScoreStyle(job.aiResult.score)">
-                          <el-icon style="margin-right: 4px; font-size: 13px;"><Bot /></el-icon>{{ job.aiResult.score }}分 · {{ job.aiResult.matchLevel }}
-                        </span>
-                      </div>
-                    </div>
-                    <div class="job-card-info">
-                      {{ [job.normalizedData?.city, job.normalizedData?.area].filter(Boolean).join('·') }} | {{ job.normalizedData?.experience || '不限' }} | {{ job.normalizedData?.degree || '不限' }}
-                    </div>
-                    <div class="job-card-tags">
-                      <el-tag size="small" color="#fff7ed" style="color: #c2410c; border: 1px solid #fed7aa; padding: 0 6px; height: 20px; line-height: 20px;">
-                        猎头代理：{{ job.publisherCompanyName || job.companyName }}
-                      </el-tag>
-                      <span class="job-tag" v-for="(t, idx) in (job.tags || []).slice(0, 4)" :key="idx">{{ t }}</span>
-                    </div>
-                    <div class="job-card-footer">
-                      <div class="job-hr">
-                        <span v-if="job.normalizedData?.hrName">{{ job.normalizedData.hrName }}</span>
-                        <span v-if="job.normalizedData?.hrPosition">{{ job.normalizedData.hrName ? ' · ' : '' }}{{ job.normalizedData.hrPosition }}</span>
-                      </div>
-                      <div class="job-meta" style="display: flex; align-items: center; gap: 8px;">
-                        <span class="job-date">{{ formatDate(job.normalizedData?.updateDate) }}</span>
-                        <el-tag size="small" :type="getPlatformType(job.platform)">{{ job.platform }}</el-tag>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -1182,28 +1129,6 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.headhunter-channel-section {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px dashed #fed7aa;
-}
-
-.headhunter-channel-header {
-  font-size: 13px;
-  font-weight: 600;
-  color: #c2410c;
-  background: #fff7ed;
-  border: 1px solid #ffedd5;
-  border-radius: 6px;
-  padding: 6px 12px;
-  margin-bottom: 12px;
-}
-
-.job-card-hh-channel {
-  border-color: #fed7aa;
-  background: #fffbf5;
 }
 
 .merge-source-box {

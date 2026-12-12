@@ -103,7 +103,6 @@ export default defineEventHandler(async (event) => {
           companyFullName: true,
           companyId: true,
           canonicalId: true,
-          clientCanonicalId: true,
           salary: true,
           location: true,
           education: true,
@@ -300,7 +299,6 @@ export default defineEventHandler(async (event) => {
         rawData2: null as any,
         rawData3: null as any,
         jobs: [] as any[],
-        headhunterChannelJobs: [] as any[],
         platformSources: new Set<string>(),
         platformStats: {} as Record<string, { total: number; headhunter: number; direct: number }>,
         clientCompanies: new Set<string>(),
@@ -358,7 +356,6 @@ export default defineEventHandler(async (event) => {
         rawData2: null as any,
         rawData3: null as any,
         jobs: [] as any[],
-        headhunterChannelJobs: [] as any[],
         platformSources: new Set<string>(),
         platformStats: {} as Record<string, { total: number; headhunter: number; direct: number }>,
         clientCompanies: new Set<string>(),
@@ -507,35 +504,6 @@ export default defineEventHandler(async (event) => {
       }
 
       node.jobs.push(formatJobEntry(job, node))
-
-      // 双主体反向汇聚：若为猎头代招且识别出真实甲方，反向挂到甲方的 headhunterChannelJobs
-      if (job.isHeadhunter) {
-        let clientCid = (job.clientCanonicalId && canonicalById.has(job.clientCanonicalId))
-          ? job.clientCanonicalId
-          : null
-        if (!clientCid && job.clientCompanyName) {
-          const cleanClient = cleanCompanyName(job.clientCompanyName)
-          if (cleanClient) {
-            clientCid = canonicalIdByAlias.get(cleanClient) || null
-          }
-        }
-        if (clientCid && clientCid !== node.canonicalId) {
-          const clientNode = ensureNodeForCanonical(clientCid, platform)
-          if (clientNode && clientNode.entityType !== 'agency') {
-            clientNode.headhunterChannelJobs.push(
-              formatJobEntry(job, clientNode, {
-                isViaHeadhunter: true,
-                publisherCompanyName: node.companyName || job.companyFullName || job.companyName,
-                publisherCanonicalId: node.canonicalId || null
-              })
-            )
-            if (jobCity && typeof jobCity === 'string' && jobCity.trim() && jobCity !== '未知') {
-              const c = jobCity.trim()
-              if (!clientNode.cityMap.has(c)) clientNode.cityMap.set(c, 0)
-            }
-          }
-        }
-      }
     }
 
     // 5. 计算聚合指标与三态判定（对 legacy 节点应用相同 80% / 20% 阈值）
@@ -583,10 +551,7 @@ export default defineEventHandler(async (event) => {
       let favoritedCount = 0
       let latestUpdateTime = 0
 
-      // 决策指标以直招/自身职位为主，若企业仅有猎头代招渠道职位也纳入评分参考
-      const metricJobs = c.jobs.length > 0 ? c.jobs : c.headhunterChannelJobs
-
-      for (const j of metricJobs) {
+      for (const j of c.jobs) {
         const score = typeof j.aiResult?.score === 'number' ? j.aiResult.score : null
         if (score !== null) {
           if (maxAiScore === null || score > maxAiScore) maxAiScore = score
@@ -615,22 +580,17 @@ export default defineEventHandler(async (event) => {
         }
       }
 
-      const sortJobList = (list: any[]) => {
-        list.sort((a: any, b: any) => {
-          const aLast = a.lastSeen ? new Date(a.lastSeen).getTime() : 0
-          const bLast = b.lastSeen ? new Date(b.lastSeen).getTime() : 0
-          const aActive = (a.status === 'normal' && !a.isHidden && (nowTs - aLast <= ms30d) && a.hrActiveLevel !== 'zombie') ? 1 : 0
-          const bActive = (b.status === 'normal' && !b.isHidden && (nowTs - bLast <= ms30d) && b.hrActiveLevel !== 'zombie') ? 1 : 0
-          if (bActive !== aActive) return bActive - aActive
-          const aScore = a.aiResult?.score ?? -1
-          const bScore = b.aiResult?.score ?? -1
-          if (bScore !== aScore) return bScore - aScore
-          return bLast - aLast
-        })
-      }
-
-      sortJobList(c.jobs)
-      sortJobList(c.headhunterChannelJobs)
+      c.jobs.sort((a: any, b: any) => {
+        const aLast = a.lastSeen ? new Date(a.lastSeen).getTime() : 0
+        const bLast = b.lastSeen ? new Date(b.lastSeen).getTime() : 0
+        const aActive = (a.status === 'normal' && !a.isHidden && (nowTs - aLast <= ms30d) && a.hrActiveLevel !== 'zombie') ? 1 : 0
+        const bActive = (b.status === 'normal' && !b.isHidden && (nowTs - bLast <= ms30d) && b.hrActiveLevel !== 'zombie') ? 1 : 0
+        if (bActive !== aActive) return bActive - aActive
+        const aScore = a.aiResult?.score ?? -1
+        const bScore = b.aiResult?.score ?? -1
+        if (bScore !== aScore) return bScore - aScore
+        return bLast - aLast
+      })
 
       const isBlacklisted =
         blacklistedSet.has(c.companyName) ||
@@ -649,7 +609,6 @@ export default defineEventHandler(async (event) => {
         clientIndustriesWithCount: sortedClientIndustries,
         clientScalesWithCount: sortedClientScales,
         platformStats: c.platformStats || {},
-        headhunterChannelCount: c.headhunterChannelJobs.length,
         maxAiScore,
         avgAiScore: aiScoreCount > 0 ? Math.round(aiScoreSum / aiScoreCount) : null,
         activeJobsCount,
@@ -685,8 +644,7 @@ export default defineEventHandler(async (event) => {
 
     if (platformFilter !== 'all') {
       finalArray = finalArray.filter(c =>
-        c.platformSources.some((p: string) => p.includes(platformFilter)) ||
-        c.headhunterChannelJobs.some((j: any) => j.platform && j.platform.includes(platformFilter))
+        c.platformSources.some((p: string) => p.includes(platformFilter))
       )
     }
 
@@ -709,10 +667,6 @@ export default defineEventHandler(async (event) => {
           (j.companyFullName && j.companyFullName.toLowerCase().includes(searchStr)) ||
           (j.clientCompanyName && j.clientCompanyName.toLowerCase().includes(searchStr)) ||
           (j.city && j.city.toLowerCase().includes(searchStr))
-        ) ||
-        c.headhunterChannelJobs.some((j: any) =>
-          (j.title && j.title.toLowerCase().includes(searchStr)) ||
-          (j.publisherCompanyName && j.publisherCompanyName.toLowerCase().includes(searchStr))
         )
       )
     }
@@ -750,7 +704,7 @@ export default defineEventHandler(async (event) => {
     } else if (sortBy === 'latestUpdate') {
       finalArray.sort((a, b) => b.latestUpdateTime - a.latestUpdateTime)
     } else {
-      finalArray.sort((a, b) => (b.jobs.length + b.headhunterChannelCount) - (a.jobs.length + a.headhunterChannelCount))
+      finalArray.sort((a, b) => b.jobs.length - a.jobs.length)
     }
 
     const total = finalArray.length
@@ -839,10 +793,10 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // 8. 仅为当前分页返回的企业直招职位与猎头代招渠道职位按需加载 jobDesc / jobUrl
+    // 8. 仅为当前分页返回的企业职位按需加载 jobDesc / jobUrl
     const pagedJobRecordIds: string[] = []
     for (const company of paginatedArray) {
-      for (const j of [...(company.jobs || []), ...(company.headhunterChannelJobs || [])]) {
+      for (const j of (company.jobs || [])) {
         if (j.id) pagedJobRecordIds.push(j.id)
       }
     }
@@ -861,7 +815,7 @@ export default defineEventHandler(async (event) => {
       })
       const payloadMap = new Map(payloads.map(p => [p.jobRecordId, p]))
       for (const company of paginatedArray) {
-        for (const j of [...(company.jobs || []), ...(company.headhunterChannelJobs || [])]) {
+        for (const j of (company.jobs || [])) {
           const payload = payloadMap.get(j.id)
           if (payload) {
             if (j.normalizedData) {
