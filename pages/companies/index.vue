@@ -201,12 +201,6 @@
                   >
                     📍 {{ company.cities.slice(0, 3).join(' · ') }}<span v-if="company.cities.length > 3"> 等{{ company.cities.length }}城</span>
                   </el-tag>
-                  <el-tag size="small" type="info" v-if="company.isAgency || company.industry || company.rawData?.industry">
-                    {{ company.isAgency ? '人力资源服务' : (company.industry || company.rawData?.industry) }}
-                  </el-tag>
-                  <el-tag size="small" type="success" v-if="!company.isAgency && (company.scale || company.rawData?.scale)">
-                    {{ company.scale || company.rawData?.scale }}
-                  </el-tag>
                   <el-tag size="small" :type="company.activeJobsCount > 0 ? 'success' : 'info'" effect="dark" style="margin-left: 4px;">
                     <span v-if="company.activeJobsCount > 0">🔥 {{ company.activeJobsCount }} 活跃 / </span>共 {{ company.jobs?.length || 0 }} 岗
                   </el-tag>
