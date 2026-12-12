@@ -335,7 +335,6 @@ export default defineEventHandler(async (event) => {
       hrPosition: true,
       isHeadhunter: true,
       canonicalId: true,
-      clientCanonicalId: true,
       clientCompanyName: true,
       clientIndustry: true,
       clientScale: true,

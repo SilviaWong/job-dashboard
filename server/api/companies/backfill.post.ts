@@ -6,9 +6,12 @@ export default defineEventHandler(async (event) => {
 
   try {
     const stats = await backfillCanonicalCompanies(prisma)
+    const cleanedMsg = stats.orphanClientCanonicalsCleaned > 0
+      ? `，清理 ${stats.orphanClientCanonicalsCleaned} 个历史空壳甲方主档`
+      : ''
     return {
       success: true,
-      message: `归并回填完成：处理 ${stats.sourceCompaniesProcessed} 条多平台企业记录，形成 ${stats.canonicalCompaniesTotal} 家标准企业，关联 ${stats.jobsLinked} 个发布岗位与 ${stats.clientJobsLinked} 个猎头代招甲方岗位`,
+      message: `归并回填完成：处理 ${stats.sourceCompaniesProcessed} 条多平台企业记录，形成 ${stats.canonicalCompaniesTotal} 家标准企业，关联 ${stats.jobsLinked} 个职位${cleanedMsg}`,
       data: stats
     }
   } catch (error: any) {
