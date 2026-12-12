@@ -1,4 +1,5 @@
 import { type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { syncSourceCompanyToCanonical } from '../canonicalCompany'
 
 export const processDefaultCompany: CompanyProcessor = async (company, platform, prisma) => {
   let cName = company.companyName || company['公司名称'] || ''
@@ -32,8 +33,10 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
   const stringifiedData = JSON.stringify(rawData)
   const validCompanyId = companyId ? String(companyId) : undefined
   const validFullName = cFullName || undefined
+  let savedCompanyId: string | null = null
 
   if (existingCompany) {
+    savedCompanyId = existingCompany.id
     await safeUpdateCompany(prisma, existingCompany.id, {
       rawData2: stringifiedData,
       companyId: validCompanyId || existingCompany.companyId,
@@ -48,7 +51,7 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
     })
   } else if (finalCompanyName) {
     try {
-      await prisma.company.create({
+      const created = await prisma.company.create({
         data: {
           companyName: finalCompanyName,
           companyFullName: validFullName,
@@ -64,6 +67,7 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
           welfareList: meta.welfareList
         }
       })
+      savedCompanyId = created.id
     } catch (createErr: any) {
       if (createErr.code === 'P2002') {
         const newlyCreated = await findExistingCompanyOnConflict(
@@ -74,6 +78,7 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
           validFullName || null
         )
         if (newlyCreated) {
+          savedCompanyId = newlyCreated.id
           await safeUpdateCompany(prisma, newlyCreated.id, {
             rawData2: stringifiedData,
             companyId: validCompanyId || newlyCreated.companyId,
@@ -91,5 +96,11 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
         throw createErr
       }
     }
+  }
+
+  if (savedCompanyId) {
+    await syncSourceCompanyToCanonical(prisma, savedCompanyId).catch((err) => {
+      console.error('[processDefaultCompany] syncSourceCompanyToCanonical error:', err)
+    })
   }
 }

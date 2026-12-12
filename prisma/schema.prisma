@@ -91,6 +91,12 @@ model Job {
   detailPayload  JobDetailPayload?
   statusLogs     JobStatusLog[]
 
+  // 统一企业出口双主体关联（发布方 + 代招真实甲方）
+  canonicalId       String?
+  canonical         CanonicalCompany? @relation("JobPublisherCompany", fields: [canonicalId], references: [id], onDelete: SetNull)
+  clientCanonicalId String?
+  clientCanonical   CanonicalCompany? @relation("JobClientCompany", fields: [clientCanonicalId], references: [id], onDelete: SetNull)
+
   @@unique([jobId, platform])
   @@index([firstSeen])
   @@index([lastSeen])
@@ -104,6 +110,8 @@ model Job {
   @@index([salaryAvg])
   @@index([updatedAt])
   @@index([platform, lastCheckedAt])
+  @@index([canonicalId])
+  @@index([clientCanonicalId])
 }
 
 // 阶段一新增：职位冷数据附表 (存储大文本与原始抓取快照，保持 Job 主表轻量)
@@ -169,6 +177,8 @@ model Company {
   rawData2        String?  // 来源3：公司主页抓取的全景工商信息JSON
   rawData3        String?  // 来源2：职位详情页附带提取的企业快照JSON
   isAgency        Boolean  @default(false)
+  canonicalId     String?  // 归口指向统一企业主表 (CanonicalCompany)
+  canonical       CanonicalCompany? @relation(fields: [canonicalId], references: [id], onDelete: SetNull)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -177,6 +187,7 @@ model Company {
   @@index([scale])
   @@index([stage])
   @@index([creditCode])
+  @@index([canonicalId])
 }
 
 model Interview {
@@ -281,6 +292,7 @@ model ResumeProfile {
 // 企业背调、面试准备与 Offer 核实档案
 model CompanyNote {
   companyName    String   @id
+  canonicalId    String?  // 归口关联统一企业主表（保留 companyName 主键向下兼容）
   businessModel  String?  // 核心业务、产品体验与竞品笔记
   riskChecklist  String?  // JSON string: 背调与 Offer 核实清单勾选状态
   interviewPrep  String?  // 面试前调研重点与定制反问清单
@@ -289,6 +301,58 @@ model CompanyNote {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  @@index([canonicalId])
   @@map("company_notes")
 }
+
+// 统一企业主表 (MDM 黄金记录：跨 4 个平台的唯一企业出口)
+model CanonicalCompany {
+  id              String   @id @default(uuid())
+  canonicalName   String   // 统一展示名称（优先法定全称，其次规范化名称）
+  companyFullName String?  // 权威法定注册全称
+  brandName       String?  // 品牌简称
+  creditCode      String?  @unique // 18位统一社会信用代码（L1强锚点）
+
+  // 机构类型与人工锁定保护
+  entityType      String   @default("employer") // employer | agency | mixed
+  isVerified      Boolean  @default(false)      // 是否具备信用代码/法定全称/人工确认
+  isLocked        Boolean  @default(false)      // 整体人工锁定标记
+  lockedFields    String?                       // JSON string[]: 细粒度锁定字段清单
+
+  // 融合后的黄金档案字段 (Golden Record)
+  industry        String?  // 主行业
+  industries      String?  // JSON string[]: 多平台行业标签并集
+  scale           String?  // 融合后人员规模
+  stage           String?  // 融合后融资阶段
+  companyType     String?  // 企业性质
+  logo            String?  // 企业 Logo
+  welfareList     String?  // JSON string[]: 多平台福利标签并集
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  sourceRecords   Company[]
+  aliases         CompanyAlias[]
+  publishedJobs   Job[]    @relation("JobPublisherCompany")
+  clientJobs      Job[]    @relation("JobClientCompany")
+
+  @@index([canonicalName])
+  @@index([companyFullName])
+  @@index([entityType])
+  @@map("canonical_companies")
+}
+
+// 企业别名映射表（支撑跨平台简称归口与人工合并持久化）
+model CompanyAlias {
+  id          String           @id @default(uuid())
+  aliasName   String           @unique // 清洗后的唯一别名
+  aliasType   String           @default("auto") // full_name | brand | manual | auto
+  canonicalId String
+  canonical   CanonicalCompany @relation(fields: [canonicalId], references: [id], onDelete: Cascade)
+  createdAt   DateTime         @default(now())
+
+  @@index([canonicalId])
+  @@map("company_aliases")
+}
+
 

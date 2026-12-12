@@ -3,6 +3,7 @@ import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCor
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
+import { syncJobCanonicalAfterSave } from '../canonicalCompany'
 import { parseSalaryRange, parseExperienceYears, resolveStandardCity } from '../jobDataParser'
 
 export const processZhilianJob: JobProcessor = async (job, platform, prisma) => {
@@ -364,6 +365,10 @@ export const processZhilianJob: JobProcessor = async (job, platform, prisma) => 
       }
     }
   }
+
+  await syncJobCanonicalAfterSave(prisma, savedJob).catch((err) => {
+    console.error('[processZhilianJob] syncJobCanonicalAfterSave error:', err)
+  })
 
   return savedJob
 }

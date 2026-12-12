@@ -1,4 +1,5 @@
 import { cleanCompanyName, type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { syncSourceCompanyToCanonical } from '../canonicalCompany'
 
 /**
  * 处理并持久化从【智联招聘】平台同步过来的公司数据
@@ -70,10 +71,13 @@ export const processZhilianCompany: CompanyProcessor = async (company, platform,
   // =========================================================================
   // 第三步：执行更新或插入逻辑（统一存入 rawData2 字段）
   // =========================================================================
+  let savedCompanyId: string | null = null
+
   if (existingCompany) {
     // -----------------------------------------------------------------------
     // 分支 A：公司记录已存在 -> 执行 UPDATE 更新
     // -----------------------------------------------------------------------
+    savedCompanyId = existingCompany.id
     const meta = extractCompanyMetadata(rawData || company)
     await safeUpdateCompany(prisma, existingCompany.id, {
       rawData2: stringifiedData,
@@ -94,7 +98,7 @@ export const processZhilianCompany: CompanyProcessor = async (company, platform,
     // -----------------------------------------------------------------------
     const meta = extractCompanyMetadata(rawData || company)
     try {
-      await prisma.company.create({
+      const created = await prisma.company.create({
         data: {
           companyName: cName,
           companyFullName: cFullName,
@@ -112,6 +116,7 @@ export const processZhilianCompany: CompanyProcessor = async (company, platform,
           welfareList: meta.welfareList
         }
       })
+      savedCompanyId = created.id
     } catch (createErr: any) {
       // 处理并发写入时的唯一索引冲突异常（P2002）
       if (createErr.code === 'P2002') {
@@ -123,6 +128,7 @@ export const processZhilianCompany: CompanyProcessor = async (company, platform,
           cFullName
         )
         if (newlyCreated) {
+          savedCompanyId = newlyCreated.id
           await safeUpdateCompany(prisma, newlyCreated.id, {
             rawData2: stringifiedData,
             companyId: companyId || newlyCreated.companyId,
@@ -141,6 +147,12 @@ export const processZhilianCompany: CompanyProcessor = async (company, platform,
         throw createErr
       }
     }
+  }
+
+  if (savedCompanyId) {
+    await syncSourceCompanyToCanonical(prisma, savedCompanyId).catch((err) => {
+      console.error('[processZhilianCompany] syncSourceCompanyToCanonical error:', err)
+    })
   }
 
   // =========================================================================

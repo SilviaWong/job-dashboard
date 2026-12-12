@@ -47,12 +47,97 @@
       </div>
 
       <!-- 企业基础档案与工商信息 -->
-      <div v-if="basicInfo.hasAnyBasicInfo" class="basic-profile-card">
+      <div v-if="basicInfo.hasAnyBasicInfo || company?.canonicalId || (company?.platformProfiles && company.platformProfiles.length > 0)" class="basic-profile-card">
         <div class="profile-header">
           <div class="profile-title-row">
-            <h3 class="profile-section-title">🏢 企业档案与基本信息</h3>
-            <span class="profile-sub-title">工商注册资质与企业背景概览</span>
+            <h3 class="profile-section-title">🏢 企业黄金档案与多源对比</h3>
+            <span class="profile-sub-title">已按字段权威度融合多平台信息</span>
+            <el-tag
+              v-if="company?.isLocked || (company?.lockedFields && company.lockedFields.length > 0)"
+              size="small"
+              type="warning"
+              effect="light"
+            >
+              🔒 已人工锁定
+            </el-tag>
           </div>
+          <div v-if="company?.canonicalId" style="display: flex; gap: 8px;">
+            <el-button size="small" type="primary" plain @click="toggleProfileEdit">
+              {{ editingProfile ? '取消编辑' : '✏️ 编辑并锁定档案' }}
+            </el-button>
+          </div>
+        </div>
+
+        <!-- 人工编辑与字段锁定表单 -->
+        <div v-if="editingProfile" class="profile-edit-panel">
+          <el-form :model="profileForm" label-width="100px" size="small">
+            <el-row :gutter="12">
+              <el-col :span="12">
+                <el-form-item label="企业注册全称">
+                  <el-input v-model="profileForm.companyFullName" placeholder="如：北京字节跳动科技有限公司" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="品牌简称">
+                  <el-input v-model="profileForm.brandName" placeholder="如：字节跳动" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="统一信用代码">
+                  <el-input v-model="profileForm.creditCode" placeholder="18位统一社会信用代码" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="企业招聘类型">
+                  <el-select v-model="profileForm.entityType" style="width: 100%;">
+                    <el-option label="🏢 企业直招 (employer)" value="employer" />
+                    <el-option label="🔀 混合型：直招+代招 (mixed)" value="mixed" />
+                    <el-option label="🤝 纯猎头/代招机构 (agency)" value="agency" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="所属行业">
+                  <el-input v-model="profileForm.industry" placeholder="如：互联网 / 人工智能" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="人员规模">
+                  <el-input v-model="profileForm.scale" placeholder="如：1000-9999人" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="融资阶段">
+                  <el-input v-model="profileForm.stage" placeholder="如：已上市 / C轮 / 不需要融资" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="企业性质">
+                  <el-input v-model="profileForm.companyType" placeholder="如：民营企业 / 国企 / 外商独资" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+            <el-form-item label="防覆盖锁定">
+              <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <el-switch v-model="profileForm.isLocked" active-text="锁定全部字段" inactive-text="按字段锁定" />
+                <el-checkbox-group v-if="!profileForm.isLocked" v-model="profileForm.lockedFields">
+                  <el-checkbox value="companyFullName">全称</el-checkbox>
+                  <el-checkbox value="creditCode">信用代码</el-checkbox>
+                  <el-checkbox value="entityType">类型</el-checkbox>
+                  <el-checkbox value="industry">行业</el-checkbox>
+                  <el-checkbox value="scale">规模</el-checkbox>
+                  <el-checkbox value="stage">融资</el-checkbox>
+                  <el-checkbox value="companyType">性质</el-checkbox>
+                </el-checkbox-group>
+              </div>
+            </el-form-item>
+            <div style="display: flex; justify-content: flex-end; gap: 8px;">
+              <el-button size="small" @click="editingProfile = false">取消</el-button>
+              <el-button size="small" type="primary" :loading="savingProfile" @click="saveProfile">
+                💾 保存并锁定档案
+              </el-button>
+            </div>
+          </el-form>
         </div>
 
         <!-- 关键属性网格 -->
@@ -129,10 +214,70 @@
           </div>
         </div>
 
+        <!-- 已归并的历史别名 -->
+        <div v-if="company?.aliases && company.aliases.length > 1" class="profile-aliases-block">
+          <span class="aliases-label">🏷️ 已归并历史别名 ({{ company.aliases.length }})：</span>
+          <el-tag
+            v-for="(al, idx) in company.aliases"
+            :key="idx"
+            size="small"
+            type="info"
+            effect="plain"
+            style="margin-right: 6px; margin-bottom: 4px;"
+          >
+            {{ al }}
+          </el-tag>
+        </div>
+
+        <!-- 多平台原始档案差异对比表 -->
+        <div v-if="company?.platformProfiles && company.platformProfiles.length > 0" class="multi-platform-compare-block">
+          <div class="multi-platform-header">
+            <span class="multi-platform-title">📊 多平台原始档案对比（共保留 {{ company.platformProfiles.length }} 条平台采集源）</span>
+            <el-button size="small" link type="primary" @click="showPlatformCompare = !showPlatformCompare">
+              {{ showPlatformCompare ? '收起对比 ▴' : '展开对比 ▾' }}
+            </el-button>
+          </div>
+          <el-table
+            v-show="showPlatformCompare"
+            :data="company.platformProfiles"
+            size="small"
+            border
+            stripe
+            style="width: 100%; margin-top: 8px;"
+          >
+            <el-table-column prop="platform" label="来源平台" width="95">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain">{{ row.platform }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="richnessLabel" label="采集层级" width="105" />
+            <el-table-column prop="companyFullName" label="平台采集名称" min-width="150">
+              <template #default="{ row }">
+                {{ row.companyFullName || row.companyName || '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="industry" label="行业" width="110">
+              <template #default="{ row }">{{ row.industry || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="scale" label="规模" width="105">
+              <template #default="{ row }">{{ row.scale || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="stage" label="融资阶段" width="100">
+              <template #default="{ row }">{{ row.stage || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="companyType" label="企业性质" width="95">
+              <template #default="{ row }">{{ row.companyType || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="creditCode" label="信用代码" width="165">
+              <template #default="{ row }">{{ row.creditCode || '-' }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+
         <!-- 福利待遇 -->
         <div v-if="basicInfo.welfare && basicInfo.welfare.length" class="profile-welfare-block">
           <div class="welfare-label">
-            <span>🎁 企业福利待遇 ({{ basicInfo.welfare.length }} 项)</span>
+            <span>🎁 企业福利待遇 ({{ basicInfo.welfare.length }} 项 · 多平台并集)</span>
           </div>
           <div class="welfare-tags-row">
             <el-tag
@@ -518,11 +663,99 @@ use([
   GridComponent
 ])
 
+const emit = defineEmits(['updated'])
+
 const visible = ref(false)
 const company = ref(null)
 const selectedPlatform = ref('all')
 const descExpanded = ref(false)
 const activeModalTab = ref('analytics')
+const showPlatformCompare = ref(true)
+const editingProfile = ref(false)
+const savingProfile = ref(false)
+const profileForm = ref({
+  companyFullName: '',
+  brandName: '',
+  creditCode: '',
+  entityType: 'employer',
+  industry: '',
+  scale: '',
+  stage: '',
+  companyType: '',
+  isLocked: false,
+  lockedFields: []
+})
+
+const toggleProfileEdit = () => {
+  if (!editingProfile.value && company.value) {
+    profileForm.value = {
+      companyFullName: basicInfo.value?.companyFullName || company.value.companyFullName || company.value.companyName || '',
+      brandName: company.value.brandName || '',
+      creditCode: basicInfo.value?.creditCode || company.value.creditCode || '',
+      entityType: company.value.entityType || (company.value.isAgency ? 'agency' : 'employer'),
+      industry: basicInfo.value?.industry || company.value.industry || '',
+      scale: basicInfo.value?.scale || company.value.scale || '',
+      stage: basicInfo.value?.stage || company.value.stage || '',
+      companyType: basicInfo.value?.companyType || company.value.companyType || '',
+      isLocked: Boolean(company.value.isLocked),
+      lockedFields: Array.isArray(company.value.lockedFields) ? [...company.value.lockedFields] : []
+    }
+  }
+  editingProfile.value = !editingProfile.value
+}
+
+const saveProfile = async () => {
+  if (!company.value?.canonicalId) return
+  savingProfile.value = true
+  try {
+    const res = await $fetch('/api/companies/profile', {
+      method: 'PUT',
+      body: {
+        canonicalId: company.value.canonicalId,
+        companyFullName: profileForm.value.companyFullName,
+        brandName: profileForm.value.brandName,
+        creditCode: profileForm.value.creditCode,
+        entityType: profileForm.value.entityType,
+        industry: profileForm.value.industry,
+        scale: profileForm.value.scale,
+        stage: profileForm.value.stage,
+        companyType: profileForm.value.companyType,
+        isLocked: profileForm.value.isLocked,
+        lockedFields: profileForm.value.lockedFields,
+        autoLockEdited: false
+      }
+    })
+    if (res?.success && res.data) {
+      const updated = res.data
+      company.value = {
+        ...company.value,
+        companyName: updated.canonicalName || company.value.companyName,
+        companyFullName: updated.companyFullName || updated.canonicalName,
+        brandName: updated.brandName || '',
+        creditCode: updated.creditCode || null,
+        entityType: updated.entityType || 'employer',
+        isAgency: updated.entityType === 'agency',
+        isVerified: Boolean(updated.isVerified),
+        isLocked: Boolean(updated.isLocked),
+        lockedFields: updated.lockedFields ? (() => { try { return JSON.parse(updated.lockedFields) } catch { return [] } })() : [],
+        industry: updated.industry || null,
+        scale: updated.scale || null,
+        stage: updated.stage || null,
+        companyType: updated.companyType || null
+      }
+      editingProfile.value = false
+      ElMessage.success(res.message || '企业档案已更新并锁定')
+      emit('updated')
+    } else {
+      ElMessage.error(res?.error || '保存失败')
+    }
+  } catch (e) {
+    console.error('Failed to save profile:', e)
+    ElMessage.error('保存企业档案失败')
+  } finally {
+    savingProfile.value = false
+  }
+}
 
 // 背调与面试准备状态
 const noteLoading = ref(false)
@@ -553,12 +786,12 @@ const prepTargetName = computed(() => {
   return basicInfo.value?.companyFullName || company.value?.companyFullName || company.value?.companyName || ''
 })
 
-const loadCompanyNote = async (companyName) => {
-  if (!companyName) return
+const loadCompanyNote = async (companyName, canonicalId = '') => {
+  if (!companyName && !canonicalId) return
   noteLoading.value = true
   try {
     const res = await $fetch('/api/companies/note', {
-      params: { companyName }
+      params: { companyName, canonicalId: canonicalId || undefined }
     })
     if (res?.success && res.data) {
       companyNote.value = {
@@ -578,13 +811,15 @@ const loadCompanyNote = async (companyName) => {
 
 const saveCompanyNote = async (silent = false) => {
   const companyName = company.value?.companyName
-  if (!companyName) return
+  const canonicalId = company.value?.canonicalId || ''
+  if (!companyName && !canonicalId) return
   savingNote.value = true
   try {
     const res = await $fetch('/api/companies/note', {
       method: 'PUT',
       body: {
         companyName,
+        canonicalId: canonicalId || undefined,
         ...companyNote.value
       }
     })
@@ -611,6 +846,7 @@ const toggleChecklistItem = (key, val) => {
 
 const generateAiBrief = async () => {
   const companyName = company.value?.companyName
+  const canonicalId = company.value?.canonicalId || ''
   if (!companyName) return
   generatingBrief.value = true
   try {
@@ -618,6 +854,7 @@ const generateAiBrief = async () => {
       method: 'POST',
       body: {
         companyName,
+        canonicalId: canonicalId || undefined,
         companyInfo: {
           companyFullName: prepTargetName.value,
           industry: basicInfo.value?.industry,
@@ -648,6 +885,8 @@ const open = (companyData) => {
   company.value = companyData
   selectedPlatform.value = 'all'
   descExpanded.value = false
+  editingProfile.value = false
+  showPlatformCompare.value = (companyData?.platformProfiles?.length || 0) > 1
   activeModalTab.value = 'analytics'
   companyNote.value = {
     businessModel: '',
@@ -657,8 +896,8 @@ const open = (companyData) => {
     aiBrief: ''
   }
   visible.value = true
-  if (companyData?.companyName) {
-    loadCompanyNote(companyData.companyName)
+  if (companyData?.companyName || companyData?.canonicalId) {
+    loadCompanyNote(companyData.companyName, companyData.canonicalId || '')
   }
 }
 
@@ -1463,6 +1702,57 @@ const expDistOption = computed(() => {
   font-size: 13px;
   font-weight: 600;
   color: #334155;
+}
+
+.profile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-edit-panel {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 14px 16px 10px;
+  margin-bottom: 14px;
+}
+
+.profile-aliases-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.aliases-label {
+  color: #64748b;
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.multi-platform-compare-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.multi-platform-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.multi-platform-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
 }
 
 @media (max-width: 900px) {

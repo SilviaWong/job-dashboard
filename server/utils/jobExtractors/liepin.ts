@@ -3,6 +3,7 @@ import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCor
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
+import { syncJobCanonicalAfterSave } from '../canonicalCompany'
 
 // 解析 猎聘 的职位数据
 export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
@@ -235,8 +236,7 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
     if (existingCompany) {
       const needUpdate: any = {}
       if (isHeadhunterJob) {
-        needUpdate.isAgency = true
-        if (!existingCompany.industry || existingCompany.industry !== '人力资源服务') {
+        if (!existingCompany.industry) {
           needUpdate.industry = '人力资源服务'
         }
       } else if (!existingCompany.isAgency) {
@@ -287,8 +287,7 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
           if (newlyInserted) {
             const needUpdate: any = {}
             if (isHeadhunterJob) {
-              needUpdate.isAgency = true
-              if (!newlyInserted.industry || newlyInserted.industry !== '人力资源服务') {
+              if (!newlyInserted.industry) {
                 needUpdate.industry = '人力资源服务'
               }
             } else if (!newlyInserted.isAgency) {
@@ -310,6 +309,10 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
       }
     }
   }
+
+  await syncJobCanonicalAfterSave(prisma, savedJob).catch((err) => {
+    console.error('[processLiepinJob] syncJobCanonicalAfterSave error:', err)
+  })
 
   return savedJob
 }

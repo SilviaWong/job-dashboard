@@ -76,11 +76,27 @@ ${jobLines || '暂无详细岗位信息'}
       return { success: false, error: 'AI 返回内容为空' }
     }
 
+    const canonicalId = (body?.canonicalId || '').trim() || null
+    let targetNoteKey = companyName
+    if (canonicalId) {
+      const existingByCanonical = await prisma.companyNote.findFirst({
+        where: { canonicalId },
+        select: { companyName: true }
+      })
+      if (existingByCanonical?.companyName) {
+        targetNoteKey = existingByCanonical.companyName
+      }
+    }
+
     await prisma.companyNote.upsert({
-      where: { companyName },
-      update: { aiBrief: briefText },
+      where: { companyName: targetNoteKey },
+      update: {
+        aiBrief: briefText,
+        ...(canonicalId ? { canonicalId } : {})
+      },
       create: {
-        companyName,
+        companyName: targetNoteKey,
+        canonicalId,
         businessModel: '',
         riskChecklist: '{}',
         interviewPrep: '',

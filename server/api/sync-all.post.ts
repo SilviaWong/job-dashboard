@@ -3,6 +3,7 @@ import { computeDescHash } from '../utils/descHash'
 import { resolveJobHrActive } from '../utils/hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../utils/jobDualWriter'
 import { extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from '../utils/companyProcessors/types'
+import { syncSourceCompanyToCanonical, syncJobCanonicalAfterSave } from '../utils/canonicalCompany'
 
 export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
@@ -182,8 +183,10 @@ export default defineEventHandler(async (event) => {
       const meta = extractCompanyMetadata(rawData);
       try {
         const targetId = companyId ? String(companyId) : null;
-        const existing = await findExistingCompanyOnConflict(prisma, cName.trim(), platform, targetId);
+        const existing = await findExistingCompanyOnConflict(prisma, platform, cName.trim(), targetId);
+        let savedCompId: string | null = null;
         if (existing) {
+          savedCompId = existing.id;
           await safeUpdateCompany(prisma, existing.id, {
             companyName: cName.trim(),
             sourcePlatform: platform,
@@ -198,7 +201,7 @@ export default defineEventHandler(async (event) => {
             welfareList: meta.welfareList || existing.welfareList
           });
         } else {
-          await prisma.company.create({
+          const created = await prisma.company.create({
             data: {
               companyName: cName.trim(),
               sourcePlatform: platform,
@@ -213,6 +216,10 @@ export default defineEventHandler(async (event) => {
               welfareList: meta.welfareList
             }
           });
+          savedCompId = created.id;
+        }
+        if (savedCompId) {
+          await syncSourceCompanyToCanonical(prisma, savedCompId).catch(() => {});
         }
         syncResults.companies++
       } catch (err) {
@@ -448,6 +455,7 @@ export default defineEventHandler(async (event) => {
         })
 
         await syncJobDetailPayload(prisma, savedJob.id, payloadData)
+        await syncJobCanonicalAfterSave(prisma, savedJob).catch(() => {})
         syncResults.jobUpdates++
       } catch (err) {
         console.error('Failed to upsert job:', job.jobId, err)

@@ -407,8 +407,10 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
   }
 
   const meta = extractCompanyMetadata(null, null, pureCompanyCard)
+  let savedCompanyId: string | null = null
 
   if (existingCompany) {
+    savedCompanyId = existingCompany.id
     // 2. 更新已有企业：存入 rawData3，同时如果原本的结构化字段为空，智能补全
     await safeUpdateCompany(prisma, existingCompany.id, {
       rawData3: stringifiedData,
@@ -426,7 +428,7 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
   } else {
     // 3. 创建新企业：以详情页为第一入口建立档案
     try {
-      await prisma.company.create({
+      const created = await prisma.company.create({
         data: {
           companyName: cleanName || cleanFullName,
           companyFullName: cleanFullName || null,
@@ -442,6 +444,7 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
           welfareList: meta.welfareList || null
         }
       })
+      savedCompanyId = created.id
     } catch (err: any) {
       if (err.code === 'P2002') {
         const retryComp = await findExistingCompanyOnConflict(
@@ -452,6 +455,7 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
           cleanFullName
         )
         if (retryComp) {
+          savedCompanyId = retryComp.id
           await safeUpdateCompany(prisma, retryComp.id, {
             rawData3: stringifiedData,
             updatedAt: updatedAt,
@@ -462,6 +466,15 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
       } else {
         console.error('[upsertCompanyFromDetail] 创建公司异常:', err)
       }
+    }
+  }
+
+  if (savedCompanyId) {
+    try {
+      const { syncSourceCompanyToCanonical } = await import('../canonicalCompany')
+      await syncSourceCompanyToCanonical(prisma, savedCompanyId)
+    } catch (e) {
+      console.error('[upsertCompanyFromDetail] syncSourceCompanyToCanonical error:', e)
     }
   }
 }

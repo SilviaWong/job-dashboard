@@ -1,4 +1,5 @@
 import { cleanCompanyName, type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { syncSourceCompanyToCanonical } from '../canonicalCompany'
 
 /**
  * 处理并持久化从【猎聘】平台同步过来的公司数据
@@ -83,7 +84,10 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
   // =========================================================================
   // 第四步：执行更新或插入逻辑
   // =========================================================================
+  let savedCompanyId: string | null = null
+
   if (existingCompany) {
+    savedCompanyId = existingCompany.id
     // -----------------------------------------------------------------------
     // 分支 A：公司记录已存在
     // 1. 来源是普通列表 liepin_companies_db_v1：
@@ -118,7 +122,7 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
     // -----------------------------------------------------------------------
     const meta = extractCompanyMetadata(rawData || company)
     try {
-      await prisma.company.create({
+      const created = await prisma.company.create({
         data: {
           companyName: cName || cFullName,
           companyFullName: cFullName || cName,
@@ -136,6 +140,7 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
           welfareList: meta.welfareList
         }
       })
+      savedCompanyId = created.id
     } catch (createErr: any) {
       // 处理唯一索引冲突异常（P2002），防止并发写入时报错
       if (createErr.code === 'P2002') {
@@ -147,6 +152,7 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
           cFullName || cName
         )
         if (newlyCreated) {
+          savedCompanyId = newlyCreated.id
           if (!isDetailSource && newlyCreated.rawData2) {
             // 已有 rawData2 且来源为列表，跳过
           } else {
@@ -170,6 +176,12 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
         throw createErr
       }
     }
+  }
+
+  if (savedCompanyId) {
+    await syncSourceCompanyToCanonical(prisma, savedCompanyId).catch((err) => {
+      console.error('[processLiepinCompany] syncSourceCompanyToCanonical error:', err)
+    })
   }
 
   // =========================================================================

@@ -3,6 +3,7 @@ import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCor
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
+import { syncJobCanonicalAfterSave } from '../canonicalCompany'
 
 export const process51Job: JobProcessor = async (job, platform, prisma) => {
   // 解析 51job 的职位数据
@@ -231,6 +232,10 @@ export const process51Job: JobProcessor = async (job, platform, prisma) => {
       }
     }
   }
+
+  await syncJobCanonicalAfterSave(prisma, savedJob).catch((err) => {
+    console.error('[process51Job] syncJobCanonicalAfterSave error:', err)
+  })
 
   return savedJob
 }
