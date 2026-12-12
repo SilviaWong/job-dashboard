@@ -168,13 +168,7 @@
                       ({{ company.brandName }})
                     </span>
                   </span>
-                  <el-tag size="small" v-if="company.entityType === 'agency' || company.isAgency" type="danger" effect="plain" style="margin-left: 6px;">
-                    🤝 猎头/代招
-                  </el-tag>
-                  <el-tag size="small" v-else-if="company.entityType === 'mixed'" type="warning" effect="plain" style="margin-left: 6px;">
-                    🔀 混合(直招+代招)
-                  </el-tag>
-                  <el-tag size="small" v-if="company.isVerified && company.creditCode" type="success" effect="plain" style="margin-left: 4px;" :title="'统一社会信用代码：' + company.creditCode">
+                  <el-tag size="small" v-if="company.isVerified && company.creditCode" type="success" effect="plain" style="margin-left: 6px;" :title="'统一社会信用代码：' + company.creditCode">
                     ✓ 工商认证
                   </el-tag>
                   <el-tag size="small" v-if="company.isLocked || (company.lockedFields && company.lockedFields.length > 0)" type="info" effect="plain" style="margin-left: 4px;" title="已人工锁定部分档案字段，同步时不被覆盖">
@@ -206,9 +200,6 @@
                   </el-tag>
                   <el-tag v-if="!company.isAgency && company.headhunterChannelCount > 0" size="small" type="warning" effect="light" style="margin-left: 4px;" title="通过猎头渠道代招该企业的岗位数量">
                     🤝 +{{ company.headhunterChannelCount }} 猎头代招
-                  </el-tag>
-                  <el-tag v-if="company.favoritedCount > 0" size="small" type="warning" effect="light">
-                    ⭐ {{ company.favoritedCount }} 已收藏
                   </el-tag>
                   <el-tag v-if="company.isBlacklisted" size="small" type="danger" effect="dark">
                     ⛔ 黑名单
