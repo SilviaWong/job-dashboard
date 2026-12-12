@@ -191,6 +191,7 @@ export interface CanonicalResolveInput {
   logo?: string | null
   welfareList?: string | null
   allowCreate?: boolean
+  onMerge?: (fromId: string, toId: string) => void
 }
 
 /**
@@ -289,6 +290,7 @@ export async function resolveOrCreateCanonicalCompany(
         continue
       }
       await mergeCanonicalCompanies(prisma, other.id, target.id)
+      input.onMerge?.(other.id, target.id)
     }
     target = await prisma.canonicalCompany.findUnique({ where: { id: target.id } })
   }
@@ -711,6 +713,7 @@ export async function resolveClientCanonicalId(
     industry?: string | null
     scale?: string | null
     stage?: string | null
+    onMerge?: (fromId: string, toId: string) => void
   }
 ): Promise<string | null> {
   if (!clientCompanyName || isGenericPlaceholderClientName(clientCompanyName)) {
@@ -725,7 +728,8 @@ export async function resolveClientCanonicalId(
     isAgency: false,
     industry: clientMeta?.industry || null,
     scale: clientMeta?.scale || null,
-    stage: clientMeta?.stage || null
+    stage: clientMeta?.stage || null,
+    onMerge: clientMeta?.onMerge
   })
 
   return resolved?.id || null
@@ -794,7 +798,10 @@ export async function resolveJobCanonicalLinks(
     clientCanonicalId = await resolveClientCanonicalId(prisma, params.clientCompanyName, {
       industry: params.clientIndustry,
       scale: params.clientScale,
-      stage: params.clientStage
+      stage: params.clientStage,
+      onMerge: (fromId, toId) => {
+        if (canonicalId === fromId) canonicalId = toId
+      }
     })
     // 防止甲方误指向猎头自身
     if (clientCanonicalId && clientCanonicalId === canonicalId) {
@@ -986,8 +993,33 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
     notesLinked: 0
   }
 
-  // 1. 拉取全部 Company 源明细，按权威度排序（有信用代码 > 有法定全称 > 主页快照 > 其它）
-  const allCompanies = await prisma.company.findMany({
+  // 维护回填期间自动合并产生的重定向链路 (oldId -> newId)，防止缓存残留已删除的主档 ID 触发外键约束
+  const mergeRedirectMap = new Map<string, string>()
+  const liveCanonicalIds = new Set<string>(
+    (await prisma.canonicalCompany.findMany({ select: { id: true } })).map(c => c.id)
+  )
+
+  const recordMerge = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return
+    mergeRedirectMap.set(fromId, toId)
+    liveCanonicalIds.delete(fromId)
+    liveCanonicalIds.add(toId)
+  }
+
+  const followRedirect = (id: string | null | undefined): string | null => {
+    if (!id) return null
+    let curr = id
+    const visited = new Set<string>()
+    while (mergeRedirectMap.has(curr) && !visited.has(curr)) {
+      visited.add(curr)
+      curr = mergeRedirectMap.get(curr)!
+    }
+    return curr
+  }
+
+  // 1. 拉取尚未归并的 Company 源明细，按权威度排序（有信用代码 > 有法定全称 > 主页快照 > 其它）
+  const unlinkedCompanies = await prisma.company.findMany({
+    where: { canonicalId: null },
     select: {
       id: true,
       companyName: true,
@@ -1009,7 +1041,7 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
     }
   })
 
-  allCompanies.sort((a, b) => {
+  unlinkedCompanies.sort((a, b) => {
     const aCode = normalizeCreditCode(a.creditCode) ? 1 : 0
     const bCode = normalizeCreditCode(b.creditCode) ? 1 : 0
     if (bCode !== aCode) return bCode - aCode
@@ -1020,10 +1052,8 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
   })
 
   const touchedCanonicals = new Set<string>()
-  // 快速缓存 (platform + companyId / companyName) -> canonicalId，供第 2 步 Job 批量关联
-  const sourceLookup = new Map<string, string>()
 
-  for (const comp of allCompanies) {
+  for (const comp of unlinkedCompanies) {
     const resolved = await resolveOrCreateCanonicalCompany(prisma, {
       companyName: comp.companyName,
       companyFullName: comp.companyFullName,
@@ -1034,10 +1064,12 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
       stage: comp.stage,
       companyType: comp.companyType,
       logo: comp.logo,
-      welfareList: comp.welfareList
+      welfareList: comp.welfareList,
+      onMerge: recordMerge
     })
     if (!resolved) continue
 
+    liveCanonicalIds.add(resolved.id)
     if (comp.canonicalId !== resolved.id) {
       await prisma.company.update({
         where: { id: comp.id },
@@ -1045,14 +1077,38 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
       })
     }
     touchedCanonicals.add(resolved.id)
+    stats.sourceCompaniesProcessed++
+  }
+
+  // 第 1 步全部合并稳定后，从数据库重新拉取最新存活的 Company -> canonicalId 映射，杜绝已删除的旧 ID 残留
+  const [freshCanonicals, linkedCompanies] = await Promise.all([
+    prisma.canonicalCompany.findMany({ select: { id: true } }),
+    prisma.company.findMany({
+      where: { canonicalId: { not: null } },
+      select: {
+        sourcePlatform: true,
+        companyId: true,
+        companyName: true,
+        companyFullName: true,
+        canonicalId: true
+      }
+    })
+  ])
+
+  liveCanonicalIds.clear()
+  for (const c of freshCanonicals) liveCanonicalIds.add(c.id)
+
+  const sourceLookup = new Map<string, string>()
+  for (const comp of linkedCompanies) {
+    const cid = followRedirect(comp.canonicalId)
+    if (!cid || !liveCanonicalIds.has(cid)) continue
     if (comp.companyId) {
-      sourceLookup.set(`${comp.sourcePlatform}__id__${comp.companyId}`, resolved.id)
+      sourceLookup.set(`${comp.sourcePlatform}__id__${comp.companyId}`, cid)
     }
     const cn = cleanCompanyName(comp.companyName)
-    if (cn) sourceLookup.set(`${comp.sourcePlatform}__name__${cn}`, resolved.id)
+    if (cn) sourceLookup.set(`${comp.sourcePlatform}__name__${cn}`, cid)
     const cf = cleanCompanyName(comp.companyFullName || '')
-    if (cf) sourceLookup.set(`${comp.sourcePlatform}__full__${cf}`, resolved.id)
-    stats.sourceCompaniesProcessed++
+    if (cf) sourceLookup.set(`${comp.sourcePlatform}__full__${cf}`, cid)
   }
 
   // 2. 回填 Job 的发布方 canonicalId 与代招甲方 clientCanonicalId
@@ -1084,37 +1140,68 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
   })
 
   for (const job of allJobs) {
-    let nextCanonicalId = job.canonicalId
+    const cleanName = cleanCompanyName(job.companyName)
+    const cleanFull = cleanCompanyName(job.companyFullName || '')
+
+    let nextCanonicalId = followRedirect(job.canonicalId)
+    if (nextCanonicalId && !liveCanonicalIds.has(nextCanonicalId)) {
+      nextCanonicalId = null
+    }
+
     if (!nextCanonicalId) {
-      const cleanName = cleanCompanyName(job.companyName)
-      const cleanFull = cleanCompanyName(job.companyFullName || '')
-      nextCanonicalId =
+      const cached =
         (job.companyId ? sourceLookup.get(`${job.platform}__id__${job.companyId}`) : undefined) ||
         (cleanFull ? sourceLookup.get(`${job.platform}__full__${cleanFull}`) : undefined) ||
         (cleanName ? sourceLookup.get(`${job.platform}__name__${cleanName}`) : undefined) ||
         null
 
-      if (!nextCanonicalId && (cleanName || cleanFull)) {
+      const redirectedCached = followRedirect(cached)
+      if (redirectedCached && liveCanonicalIds.has(redirectedCached)) {
+        nextCanonicalId = redirectedCached
+      } else if (cleanName || cleanFull) {
         const resolved = await resolveOrCreateCanonicalCompany(prisma, {
           companyName: cleanName,
           companyFullName: cleanFull,
-          isAgency: Boolean(job.isHeadhunter)
+          isAgency: Boolean(job.isHeadhunter),
+          onMerge: recordMerge
         })
-        nextCanonicalId = resolved?.id || null
+        if (resolved?.id) {
+          liveCanonicalIds.add(resolved.id)
+          nextCanonicalId = resolved.id
+          if (cleanFull) sourceLookup.set(`${job.platform}__full__${cleanFull}`, resolved.id)
+          if (cleanName) sourceLookup.set(`${job.platform}__name__${cleanName}`, resolved.id)
+        }
       }
     }
 
-    let nextClientCanonicalId = job.clientCanonicalId
+    let nextClientCanonicalId = followRedirect(job.clientCanonicalId)
+    if (nextClientCanonicalId && !liveCanonicalIds.has(nextClientCanonicalId)) {
+      nextClientCanonicalId = null
+    }
+
     if (job.isHeadhunter && job.clientCompanyName && !nextClientCanonicalId) {
       const cid = await resolveClientCanonicalId(prisma, job.clientCompanyName, {
         industry: job.clientIndustry,
         scale: job.clientScale,
-        stage: job.clientStage
+        stage: job.clientStage,
+        onMerge: recordMerge
       })
-      if (cid && cid !== nextCanonicalId) {
-        nextClientCanonicalId = cid
+      if (cid) {
+        liveCanonicalIds.add(cid)
+        // 若解析甲方时恰好触发了桥接合并，同步刷新发布方 ID
+        nextCanonicalId = followRedirect(nextCanonicalId)
+        if (cid !== nextCanonicalId) {
+          nextClientCanonicalId = cid
+        }
       }
     }
+
+    // 写入前再经过一次 redirect 归一化与存活校验
+    nextCanonicalId = followRedirect(nextCanonicalId)
+    nextClientCanonicalId = followRedirect(nextClientCanonicalId)
+    if (nextCanonicalId && !liveCanonicalIds.has(nextCanonicalId)) nextCanonicalId = null
+    if (nextClientCanonicalId && !liveCanonicalIds.has(nextClientCanonicalId)) nextClientCanonicalId = null
+    if (nextClientCanonicalId && nextClientCanonicalId === nextCanonicalId) nextClientCanonicalId = null
 
     const jobUpdate: Record<string, any> = {}
     if (nextCanonicalId && nextCanonicalId !== job.canonicalId) {
@@ -1129,15 +1216,57 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
     }
 
     if (Object.keys(jobUpdate).length > 0) {
-      await prisma.job.update({
-        where: { id: job.id },
-        data: jobUpdate
-      })
+      try {
+        await prisma.job.update({
+          where: { id: job.id },
+          data: jobUpdate
+        })
+      } catch (err: any) {
+        // 极端并发/历史脏引用 P2003 外键兜底：按数据库实时重新校验后重试
+        if (err?.code === 'P2003') {
+          const safeUpdate: Record<string, any> = {}
+          if (jobUpdate.canonicalId) {
+            const exists = await prisma.canonicalCompany.findUnique({ where: { id: jobUpdate.canonicalId }, select: { id: true } })
+            if (exists) {
+              safeUpdate.canonicalId = exists.id
+            } else if (cleanName || cleanFull) {
+              const reResolved = await resolveOrCreateCanonicalCompany(prisma, {
+                companyName: cleanName,
+                companyFullName: cleanFull,
+                isAgency: Boolean(job.isHeadhunter),
+                onMerge: recordMerge
+              })
+              if (reResolved?.id) {
+                liveCanonicalIds.add(reResolved.id)
+                safeUpdate.canonicalId = reResolved.id
+              }
+            }
+          }
+          if (jobUpdate.clientCanonicalId) {
+            const exists = await prisma.canonicalCompany.findUnique({ where: { id: jobUpdate.clientCanonicalId }, select: { id: true } })
+            if (exists && exists.id !== (safeUpdate.canonicalId || job.canonicalId)) {
+              safeUpdate.clientCanonicalId = exists.id
+            }
+          }
+          if (Object.keys(safeUpdate).length > 0) {
+            await prisma.job.update({ where: { id: job.id }, data: safeUpdate })
+          }
+        } else {
+          throw err
+        }
+      }
     }
   }
 
-  // 3. 重新计算所有涉及的主档黄金档案与三态 entityType
+  // 3. 重新计算所有涉及的存活主档黄金档案与三态 entityType
+  const finalTouched = new Set<string>()
   for (const cid of touchedCanonicals) {
+    const liveCid = followRedirect(cid)
+    if (liveCid && liveCanonicalIds.has(liveCid)) {
+      finalTouched.add(liveCid)
+    }
+  }
+  for (const cid of finalTouched) {
     await recomputeCanonicalProfile(prisma, cid)
   }
 
@@ -1153,8 +1282,8 @@ export async function backfillCanonicalCompanies(prisma: PrismaClient) {
       where: { aliasName: cleaned },
       select: { canonicalId: true }
     })
-    let matchedId = alias?.canonicalId || null
-    if (!matchedId) {
+    let matchedId = followRedirect(alias?.canonicalId)
+    if (!matchedId || !liveCanonicalIds.has(matchedId)) {
       const direct = await prisma.canonicalCompany.findFirst({
         where: {
           OR: [
