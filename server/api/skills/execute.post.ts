@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { callAI } from '~/server/utils/aiCaller'
+import { buildJobContextFromDb } from '~/server/utils/jobContextBuilder'
 
 export default defineEventHandler(async (event) => {
   const { jobId, skillId } = await readBody(event)
@@ -9,12 +10,36 @@ export default defineEventHandler(async (event) => {
 
   const prisma = getPrisma(event)
 
-  // 1. Get Job Description
-  const job = await prisma.job.findUnique({ where: { id: jobId } })
+  // 1. Get Job Description (structured columns + detailPayload only, no rawData)
+  const job = await prisma.job.findUnique({
+    where: { id: jobId },
+    select: {
+      id: true,
+      title: true,
+      companyName: true,
+      companyFullName: true,
+      platform: true,
+      salary: true,
+      location: true,
+      city: true,
+      area: true,
+      businessDistrict: true,
+      address: true,
+      experience: true,
+      education: true,
+      skills: true,
+      welfareList: true,
+      hrName: true,
+      hrPosition: true,
+      isHeadhunter: true,
+      clientCompanyName: true,
+      detailPayload: { select: { jobDesc: true, jobUrl: true } }
+    }
+  })
   if (!job) {
     throw createError({ statusCode: 404, message: 'Job not found' })
   }
-  const jdText = job.rawData || job.title
+  const jdText = buildJobContextFromDb(job).structuredText || job.title
 
   // 2. Get User Resume
   const settings = await prisma.aiSettings.findUnique({ where: { id: 'default' } })

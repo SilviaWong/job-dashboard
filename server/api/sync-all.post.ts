@@ -2,7 +2,7 @@ import { getPrisma } from '#prisma'
 import { computeDescHash } from '../utils/descHash'
 import { resolveJobHrActive } from '../utils/hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../utils/jobDualWriter'
-import { extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from '../utils/companyProcessors/types'
+import { extractCompanyMetadata, buildCompanyProfileUpdate, safeUpdateCompany, findExistingCompanyOnConflict } from '../utils/companyProcessors/types'
 import { syncSourceCompanyToCanonical, syncJobCanonicalAfterSave } from '../utils/canonicalCompany'
 
 export default defineEventHandler(async (event) => {
@@ -180,7 +180,7 @@ export default defineEventHandler(async (event) => {
   for (const item of allCompanies) {
     const { cName, companyId, platform, rawData } = item;
     if (cName && typeof cName === 'string' && cName.trim() !== '') {
-      const meta = extractCompanyMetadata(rawData);
+      const meta = extractCompanyMetadata(rawData, null, null, platform);
       try {
         const targetId = companyId ? String(companyId) : null;
         const existing = await findExistingCompanyOnConflict(prisma, platform, cName.trim(), targetId);
@@ -192,13 +192,7 @@ export default defineEventHandler(async (event) => {
             sourcePlatform: platform,
             companyId: targetId || existing.companyId,
             rawData: JSON.stringify(rawData),
-            industry: meta.industry || existing.industry,
-            scale: meta.scale || existing.scale,
-            stage: meta.stage || existing.stage,
-            companyType: meta.companyType || existing.companyType,
-            creditCode: meta.creditCode || existing.creditCode,
-            logo: meta.logo || existing.logo,
-            welfareList: meta.welfareList || existing.welfareList
+            ...buildCompanyProfileUpdate(meta, existing, true)
           });
         } else {
           const created = await prisma.company.create({
@@ -207,13 +201,7 @@ export default defineEventHandler(async (event) => {
               sourcePlatform: platform,
               companyId: targetId,
               rawData: JSON.stringify(rawData),
-              industry: meta.industry,
-              scale: meta.scale,
-              stage: meta.stage,
-              companyType: meta.companyType,
-              creditCode: meta.creditCode,
-              logo: meta.logo,
-              welfareList: meta.welfareList
+              ...buildCompanyProfileUpdate(meta, null, false)
             }
           });
           savedCompId = created.id;

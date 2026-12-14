@@ -1,9 +1,10 @@
 import type { JobProcessor } from './types'
-import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
+import { cleanCompanyName, buildCompanyProfileUpdate, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
 import { syncJobCanonicalAfterSave } from '../canonicalCompany'
+import { extractPlatformCompanyProfile } from '../parsers'
 
 export const process51Job: JobProcessor = async (job, platform, prisma) => {
   // 解析 51job 的职位数据
@@ -99,8 +100,8 @@ export const process51Job: JobProcessor = async (job, platform, prisma) => {
     ...structuredJobData
   }
 
-  // 组装公司的rowData字段的json数据
-  const meta = extractCompanyMetadata(job)
+  // 组装公司的 rawData 字段的 json 数据
+  const meta = extractPlatformCompanyProfile('51job', job, null, detailJobInfo)
   const companyRawData = {
     companyId: companyId,
     companyName: cleanName,
@@ -174,11 +175,7 @@ export const process51Job: JobProcessor = async (job, platform, prisma) => {
         needUpdate.companyFullName = finalFullName
       }
       if (!existingCompany.companyId && companyId) needUpdate.companyId = String(companyId)
-      if (!existingCompany.industry && meta.industry) needUpdate.industry = meta.industry
-      if (!existingCompany.scale && meta.scale) needUpdate.scale = meta.scale
-      if (!existingCompany.stage && meta.stage) needUpdate.stage = meta.stage
-      if (!existingCompany.companyType && meta.companyType) needUpdate.companyType = meta.companyType
-      if (!existingCompany.welfareList && meta.welfareList) needUpdate.welfareList = meta.welfareList
+      Object.assign(needUpdate, buildCompanyProfileUpdate(meta, existingCompany, true))
       if (!existingCompany.rawData) needUpdate.rawData = JSON.stringify(companyRawData)
 
       if (Object.keys(needUpdate).length > 0) {
@@ -194,11 +191,7 @@ export const process51Job: JobProcessor = async (job, platform, prisma) => {
             companyFullName: finalFullName ? String(finalFullName) : '',
             sourcePlatform: '51job',
             companyId: companyId ? String(companyId) : '',
-            industry: meta.industry || undefined,
-            scale: meta.scale || undefined,
-            stage: meta.stage || undefined,
-            companyType: meta.companyType || undefined,
-            welfareList: meta.welfareList || undefined,
+            ...buildCompanyProfileUpdate(meta, null, false),
             rawData: JSON.stringify(companyRawData),
             createdAt: createdAt,
             updatedAt: updatedAt
@@ -219,8 +212,7 @@ export const process51Job: JobProcessor = async (job, platform, prisma) => {
               needUpdate.companyFullName = finalFullName
             }
             if (!newlyInserted.companyId && companyId) needUpdate.companyId = String(companyId)
-            if (!newlyInserted.industry && meta.industry) needUpdate.industry = meta.industry
-            if (!newlyInserted.scale && meta.scale) needUpdate.scale = meta.scale
+            Object.assign(needUpdate, buildCompanyProfileUpdate(meta, newlyInserted, true))
             if (Object.keys(needUpdate).length > 0) {
               needUpdate.updatedAt = updatedAt
               await safeUpdateCompany(prisma, newlyInserted.id, needUpdate)

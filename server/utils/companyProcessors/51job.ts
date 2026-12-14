@@ -1,5 +1,6 @@
-import { cleanCompanyName, type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { cleanCompanyName, type CompanyProcessor, buildCompanyProfileUpdate, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
 import { syncSourceCompanyToCanonical } from '../canonicalCompany'
+import { extractPlatformCompanyProfile } from '../parsers'
 
 /**
  * 处理并持久化从【前程无忧 51job】平台同步过来的公司数据
@@ -25,7 +26,7 @@ export const process51JobCompany: CompanyProcessor = async (company, platform, p
   // =========================================================================
   // 第一步：字段规范化提取（企业名称、企业全称、企业ID）
   // =========================================================================
-  const coInfo = company.coinfo || company
+  const coInfo = (company.coinfo && typeof company.coinfo === 'object') ? company.coinfo : company
 
   let cName = coInfo.coname || company.license?.businessName || company.companyName || ''
   let cFullName = coInfo.coname || company.license?.businessName || company.companyFullName || cName || ''
@@ -35,8 +36,8 @@ export const process51JobCompany: CompanyProcessor = async (company, platform, p
   cName = cleanCompanyName(cName)
   cFullName = cleanCompanyName(cFullName)
 
-  // 统一平台标识为中文“前程无忧”或传入的平台标识
-  const standardizedPlatform = (platform === '51job' || platform === '前程无忧') ? '51job' : platform
+  // 统一平台标识为 '51job'（消除 '前程无忧' 分裂）
+  const standardizedPlatform = '51job'
   const rawData = company.rawData || coInfo || company
   const stringifiedData = JSON.stringify(rawData)
   const createdAt = new Date()
@@ -67,34 +68,27 @@ export const process51JobCompany: CompanyProcessor = async (company, platform, p
   }
 
   // =========================================================================
-  // 第三步：执行更新或插入逻辑（统一存入 rawData2 字段）
+  // 第三步：执行更新或插入逻辑（统一存入 rawData2 字段，同时落库全部结构化字段）
   // =========================================================================
   let savedCompanyId: string | null = null
+  const meta = extractPlatformCompanyProfile(standardizedPlatform, null, rawData || company, null)
 
   if (existingCompany) {
     // -----------------------------------------------------------------------
     // 分支 A：公司记录已存在 -> 执行 UPDATE 更新
     // -----------------------------------------------------------------------
     savedCompanyId = existingCompany.id
-    const meta = extractCompanyMetadata(rawData || company)
     await safeUpdateCompany(prisma, existingCompany.id, {
       rawData2: stringifiedData,
       companyId: companyId || existingCompany.companyId,
       companyFullName: cFullName || existingCompany.companyFullName,
       updatedAt: updatedAt,
-      ...(meta.industry ? { industry: meta.industry } : {}),
-      ...(meta.scale ? { scale: meta.scale } : {}),
-      ...(meta.stage ? { stage: meta.stage } : {}),
-      ...(meta.companyType ? { companyType: meta.companyType } : {}),
-      ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-      ...(meta.logo ? { logo: meta.logo } : {}),
-      ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+      ...buildCompanyProfileUpdate(meta, existingCompany, false)
     })
   } else if (cName) {
     // -----------------------------------------------------------------------
     // 分支 B：公司记录不存在 -> 执行 CREATE 新增
     // -----------------------------------------------------------------------
-    const meta = extractCompanyMetadata(rawData || company)
     try {
       const created = await prisma.company.create({
         data: {
@@ -105,13 +99,7 @@ export const process51JobCompany: CompanyProcessor = async (company, platform, p
           createdAt: createdAt,
           updatedAt: updatedAt,
           rawData2: stringifiedData,
-          industry: meta.industry,
-          scale: meta.scale,
-          stage: meta.stage,
-          companyType: meta.companyType,
-          creditCode: meta.creditCode,
-          logo: meta.logo,
-          welfareList: meta.welfareList
+          ...buildCompanyProfileUpdate(meta, null, false)
         }
       })
       savedCompanyId = created.id
@@ -132,13 +120,7 @@ export const process51JobCompany: CompanyProcessor = async (company, platform, p
             companyId: companyId || newlyCreated.companyId,
             companyFullName: cFullName || newlyCreated.companyFullName,
             updatedAt: updatedAt,
-            ...(meta.industry ? { industry: meta.industry } : {}),
-            ...(meta.scale ? { scale: meta.scale } : {}),
-            ...(meta.stage ? { stage: meta.stage } : {}),
-            ...(meta.companyType ? { companyType: meta.companyType } : {}),
-            ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-            ...(meta.logo ? { logo: meta.logo } : {}),
-            ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+            ...buildCompanyProfileUpdate(meta, newlyCreated, false)
           })
         }
       } else {

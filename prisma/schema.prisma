@@ -50,11 +50,14 @@ model Job {
   hrPosition     String?  // 招聘人职位
   
   // 猎头/代招标记与代招客户公司及客户环境
-  isHeadhunter      Boolean? @default(false)
-  clientCompanyName String?
-  clientIndustry    String?  // 代招目标客户行业（如：通信设备、金融、新能源）
-  clientScale       String?  // 代招目标客户规模（如：10000人以上）
-  clientStage       String?  // 代招目标客户融资阶段（如：已上市）
+  isHeadhunter       Boolean?  @default(false)
+  isSourceHeadhunter Boolean   @default(false) // 源平台原始猎头/代招标记（用于撤销人工标记时回退，无需解析 rawData）
+  hasDetail          Boolean   @default(false) // 是否已具备完整职位详情 JD（用于高效“缺详情”筛选）
+  detailFetchedAt    DateTime?                 // 最近一次详情页采集/补全时间
+  clientCompanyName  String?
+  clientIndustry     String?  // 代招目标客户行业（如：通信设备、金融、新能源）
+  clientScale        String?  // 代招目标客户规模（如：10000人以上）
+  clientStage        String?  // 代招目标客户融资阶段（如：已上市）
 
   // 阶段一新增：结构化薪资 (千元/月数值，用于毫秒级范围查询与排序)
   salaryMin      Float?
@@ -110,6 +113,7 @@ model Job {
   @@index([salaryAvg])
   @@index([updatedAt])
   @@index([platform, lastCheckedAt])
+  @@index([platform, hasDetail])
   @@index([canonicalId])
   @@index([clientCanonicalId])
 }
@@ -165,17 +169,25 @@ model Company {
   sourcePlatform  String
   
   // 结构化企业字段
-  industry        String?  // 所属行业（如：互联网、整车制造、金融、电子商务）
-  scale           String?  // 企业规模（如：100-499人、1000-9999人、10000人以上）
-  stage           String?  // 融资阶段（如：已上市、不需要融资、D轮及以上、天使轮）
-  companyType     String?  // 企业性质（如：民营企业、国企、外商独资/合资、上市公司）
-  creditCode      String?  // 统一社会信用代码（18位唯一工商识别码）
-  logo            String?  // 企业Logo图标URL或文件名
-  welfareList     String?  // 企业福利待遇标签（JSON 数组字符串）
+  industry          String?  // 所属行业（如：互联网、整车制造、金融、电子商务）
+  scale             String?  // 企业规模（如：100-499人、1000-9999人、10000人以上）
+  stage             String?  // 融资阶段（如：已上市、不需要融资、D轮及以上、天使轮）
+  companyType       String?  // 企业性质（如：民营企业、国企、外商独资/合资、上市公司）
+  creditCode        String?  // 统一社会信用代码（18位唯一工商识别码）
+  logo              String?  // 企业Logo图标URL或文件名
+  welfareList       String?  // 企业福利待遇标签（JSON 数组字符串）
+  address           String?  // 办公/注册地址
+  legalPerson       String?  // 法定代表人
+  registeredCapital String?  // 注册资本（如：5000万元、21300万美元）
+  establishmentDate String?  // 成立日期（YYYY-MM-DD 或 YYYY-MM）
+  businessStatus    String?  // 经营状态（如：存续、在业/存续）
+  description       String?  // 企业简介（清洗后纯文本）
+  workTime          String?  // 作息/工时（如：09:00-18:00 · 周末双休）
+  activeJobsCount   Int?     // 平台展示在招职位数（Boss/猎聘主页）
   
-  rawData         String?  // 来源1：职位列表页抓取的完整基础快照JSON
-  rawData2        String?  // 来源3：公司主页抓取的全景工商信息JSON
-  rawData3        String?  // 来源2：职位详情页附带提取的企业快照JSON
+  rawData           String?  // 来源1：职位列表页抓取的完整基础快照JSON
+  rawData2          String?  // 来源3：公司主页抓取的全景工商信息JSON
+  rawData3          String?  // 来源2：职位详情页附带提取的企业快照JSON
   isAgency        Boolean  @default(false)
   canonicalId     String?  // 归口指向统一企业主表 (CanonicalCompany)
   canonical       CanonicalCompany? @relation(fields: [canonicalId], references: [id], onDelete: SetNull)
@@ -320,13 +332,21 @@ model CanonicalCompany {
   lockedFields    String?                       // JSON string[]: 细粒度锁定字段清单
 
   // 融合后的黄金档案字段 (Golden Record)
-  industry        String?  // 主行业
-  industries      String?  // JSON string[]: 多平台行业标签并集
-  scale           String?  // 融合后人员规模
-  stage           String?  // 融合后融资阶段
-  companyType     String?  // 企业性质
-  logo            String?  // 企业 Logo
-  welfareList     String?  // JSON string[]: 多平台福利标签并集
+  industry          String?  // 主行业
+  industries        String?  // JSON string[]: 多平台行业标签并集
+  scale             String?  // 融合后人员规模
+  stage             String?  // 融合后融资阶段
+  companyType       String?  // 企业性质
+  logo              String?  // 企业 Logo
+  welfareList       String?  // JSON string[]: 多平台福利标签并集
+  address           String?  // 融合后办公/注册地址
+  legalPerson       String?  // 融合后法定代表人
+  registeredCapital String?  // 融合后注册资本
+  establishmentDate String?  // 融合后成立日期
+  businessStatus    String?  // 融合后经营状态
+  description       String?  // 融合后企业简介
+  workTime          String?  // 融合后作息/工时
+  activeJobsCount   Int?     // 融合后平台在招职位数
 
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt

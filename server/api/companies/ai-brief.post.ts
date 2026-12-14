@@ -38,10 +38,10 @@ export default defineEventHandler(async (event) => {
     const jobs: any[] = Array.isArray(body.jobs) ? body.jobs.slice(0, 15) : []
 
     const jobLines = jobs.map((j, idx) => {
-      const desc = (j.jobDesc || j.normalizedData?.jobDesc || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 260)
+      const desc = (j.jobDesc || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 260)
       const statusTag = j.status === 'expired' ? '[已失效]' : '[在招]'
-      const skills = Array.isArray(j.normalizedData?.skills) ? j.normalizedData.skills.slice(0, 6).join('/') : ''
-      return `${idx + 1}. ${statusTag} ${j.title || j.normalizedData?.jobName} | ${j.salary || ''} | ${j.city || j.normalizedData?.city || ''} | 技能:${skills}\n   摘要: ${desc || '无'}`
+      const skills = Array.isArray(j.skills) ? j.skills.slice(0, 6).join('/') : ''
+      return `${idx + 1}. ${statusTag} ${j.title || ''} | ${j.salary || ''} | ${j.city || ''} | 技能:${skills}\n   摘要: ${desc || '无'}`
     }).join('\n')
 
     const userPrompt = `
@@ -51,6 +51,8 @@ export default defineEventHandler(async (event) => {
 人员规模：${companyInfo.scale || '未知'}
 融资阶段：${companyInfo.stage || '未知'}
 企业性质：${companyInfo.companyType || '未知'}
+办公地址：${companyInfo.address || '未知'}
+企业简介：${companyInfo.description ? String(companyInfo.description).slice(0, 300) : '未知'}
 是否猎头/代招：${companyInfo.isAgency ? '是' : '否'}
 
 === 该企业近期的岗位汇总（共 ${body.totalJobsCount || jobs.length} 岗，展示前 ${jobs.length} 岗） ===

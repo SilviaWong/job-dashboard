@@ -74,7 +74,6 @@ export function formatTimeAgo(dateInput: any): string {
 export function getJobPublishDate(job: any): Date | null {
   if (!job) return null
   return parseDateString(job.platformPublishTime) ||
-         parseDateString(job.normalizedData?.publishDate) ||
          parseDateString(job.firstSeen) ||
          parseDateString(job.createdAt)
 }
@@ -82,7 +81,6 @@ export function getJobPublishDate(job: any): Date | null {
 export function getJobUpdateDate(job: any): Date | null {
   if (!job) return null
   return parseDateString(job.platformUpdateTime) ||
-         parseDateString(job.normalizedData?.updateDate) ||
          parseDateString(job.lastSeen) ||
          parseDateString(job.updatedAt)
 }
@@ -225,7 +223,7 @@ export function getJobTimeline(job: any): TimelineItem[] {
   const items: TimelineItem[] = []
 
   // 1. 平台首发
-  const pPub = job.platformPublishTime || job.normalizedData?.publishDate
+  const pPub = job.platformPublishTime
   if (pPub) {
     items.push({
       title: '平台首发',
@@ -248,7 +246,7 @@ export function getJobTimeline(job: any): TimelineItem[] {
   }
 
   // 3. 平台最后刷新/更新
-  const pUpd = job.platformUpdateTime || job.normalizedData?.updateDate
+  const pUpd = job.platformUpdateTime
   if (pUpd) {
     items.push({
       title: '平台刷新',

@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { resolveAiRequest } from '../../utils/aiCaller'
+import { buildJobContextFromDb } from '../../utils/jobContextBuilder'
 
 const AI_PREDICT_QUESTIONS_PROMPT = `
 你现在是一位资深的技术面试官和 HR 专家。请根据提供的【候选人简历】和【目标岗位 JD】，预测该候选人在此次面试中极有可能会被问到的 5-8 道面试题目。
@@ -24,9 +25,31 @@ export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
 
   try {
-    // 1. Fetch Job
+    // 1. Fetch Job (structured columns + detailPayload only, no rawData)
     const job = await prisma.job.findFirst({
-      where: { jobId }
+      where: { jobId },
+      select: {
+        jobId: true,
+        title: true,
+        companyName: true,
+        companyFullName: true,
+        platform: true,
+        salary: true,
+        location: true,
+        city: true,
+        area: true,
+        businessDistrict: true,
+        address: true,
+        experience: true,
+        education: true,
+        skills: true,
+        welfareList: true,
+        hrName: true,
+        hrPosition: true,
+        isHeadhunter: true,
+        clientCompanyName: true,
+        detailPayload: { select: { jobDesc: true, jobUrl: true } }
+      }
     })
     
     if (!job) {
@@ -71,16 +94,12 @@ export default defineEventHandler(async (event) => {
       return { success: false, error: '当前激活的 AI 模型配置不完整' }
     }
 
-    // 3. Construct Prompt
-    let jobDetails = job.rawData ? JSON.parse(job.rawData) : {}
-    let jobDescription = jobDetails['职位描述'] || jobDetails['jobDescription'] || ''
+    // 3. Construct Prompt (100% structured DB fields)
+    const jobCtx = buildJobContextFromDb(job)
     
     const prompt = `
 === 目标岗位 JD ===
-职位名称：${job.title}
-公司名称：${job.companyName}
-岗位职责与要求：
-${jobDescription}
+${jobCtx.structuredText}
 
 === 候选人简历 ===
 ${candidateResume}

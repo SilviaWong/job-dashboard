@@ -1,7 +1,7 @@
 import { getPrisma } from '#prisma'
 import { JobStatus } from '../../../utils/enums'
 import { cleanCompanyName, upsertCompanyFromDetail } from '../companyProcessors/types'
-import { cleanHtmlText } from '../jobNormalizer'
+import { extractPlatformJobDetailPatch, buildJobDetailUpdateFields } from '../parsers'
 
 /**
  * 处理并持久化从【Boss直聘】平台同步过来的职位详情数据
@@ -98,12 +98,9 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
   })
 
   // =========================================================================
-  // 第四步：联动更新 Job 职位表中的相关字段
+  // 第四步：联动更新 Job 职位表中的全部结构化字段（含地址/技能/福利/HR活跃/薪资/经验/详情标记）
   // =========================================================================
-  // 4.1 同步更新 Job 表中的公司全称 companyFullName（仅限直招，猎头代招保持猎头机构名称）以及平台刷新时间
-  const updateTime = detail['最后刷新时间'] || detail['精确更新时间'] || detail['页面更新时间'] || ''
-  const publishTime = detail['发布时间'] || ''
-  const detailExperience = detail['工作经验'] || ''
+  const detailPatch = extractPlatformJobDetailPatch('Boss直聘', detail)
 
   const existingTargetJob = await prisma.job.findFirst({
     where: { jobId: String(jobId), platform: 'Boss直聘' },
@@ -113,6 +110,7 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
   const isExpired = isInvalidPage || jobStatus === '职位已关闭' || jobStatus === '职位已失效' || jobStatus === '职位已下线' || jobStatus === '停止招聘'
 
   const jobUpdateData: any = {
+    ...buildJobDetailUpdateFields(detailPatch, updatedAt),
     updatedAt: updatedAt,
     lastCheckedAt: updatedAt
   }
@@ -124,9 +122,6 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
   if (companyFullName && !existingTargetJob?.isHeadhunter) {
     jobUpdateData.companyFullName = companyFullName
   }
-  if (updateTime) jobUpdateData.platformUpdateTime = String(updateTime).trim()
-  if (publishTime) jobUpdateData.platformPublishTime = String(publishTime).trim()
-  if (detailExperience) jobUpdateData.experience = String(detailExperience).trim()
 
   await prisma.job.updateMany({
     where: { jobId: String(jobId), platform: 'Boss直聘' },
@@ -134,22 +129,23 @@ export async function processBossJobDetail(detail: any, rawPlatform: string, pri
   })
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
-  if (detail['职位描述']) {
+  if (detailPatch.jobDesc || detailPatch.jobUrl) {
     try {
-      const targetJob = await prisma.job.findFirst({
+      const targetJob = existingTargetJob || await prisma.job.findFirst({
         where: { jobId: String(jobId), platform: 'Boss直聘' },
         select: { id: true }
       })
       if (targetJob) {
-        const cleanDesc = cleanHtmlText(detail['职位描述'])
         await prisma.jobDetailPayload.upsert({
           where: { jobRecordId: targetJob.id },
           update: {
-            jobDesc: cleanDesc
+            ...(detailPatch.jobDesc ? { jobDesc: detailPatch.jobDesc } : {}),
+            ...(detailPatch.jobUrl ? { jobUrl: detailPatch.jobUrl } : {})
           },
           create: {
             jobRecordId: targetJob.id,
-            jobDesc: cleanDesc
+            jobDesc: detailPatch.jobDesc || null,
+            jobUrl: detailPatch.jobUrl || null
           }
         })
       }

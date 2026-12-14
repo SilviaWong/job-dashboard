@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { callAI } from '../../utils/aiCaller'
+import { buildJobContextFromDb } from '../../utils/jobContextBuilder'
 
 const JD_GAP_PROMPT = `
 你是一位资深技术专家和严格的招聘面试官。请对比候选人简历与目标岗位JD，进行客观、深度的技能与经验差距分析(Gap Analysis)。
@@ -39,13 +40,30 @@ export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
 
   try {
-    // 1. 获取目标职位
+    // 1. 获取目标职位（仅查结构化字段 + detailPayload，严禁读取 rawData）
     const job = await prisma.job.findFirst({
       where: { jobId },
-      include: {
-        detailPayload: {
-          select: { jobDesc: true }
-        }
+      select: {
+        jobId: true,
+        title: true,
+        companyName: true,
+        companyFullName: true,
+        platform: true,
+        salary: true,
+        location: true,
+        city: true,
+        area: true,
+        businessDistrict: true,
+        address: true,
+        experience: true,
+        education: true,
+        skills: true,
+        welfareList: true,
+        hrName: true,
+        hrPosition: true,
+        isHeadhunter: true,
+        clientCompanyName: true,
+        detailPayload: { select: { jobDesc: true, jobUrl: true } }
       }
     })
 
@@ -88,36 +106,12 @@ export default defineEventHandler(async (event) => {
       return { success: false, error: '未找到简历内容，请先在简历管理中添加简历' }
     }
 
-    // 3. 提取岗位描述
-    let rawData = job.rawData ? JSON.parse(job.rawData) : {}
-    let jobDescription = job.detailPayload?.jobDesc || ''
-
-    if (!jobDescription) {
-      const platform = (job.platform || '').toLowerCase()
-      if (platform.includes('猎聘')) {
-        const info = rawData.jobDetailJson || {}
-        jobDescription = info.description || info.supplementalDomData?.jobDescribe || ''
-      } else if (platform.includes('boss')) {
-        jobDescription = rawData.jobDetail?.zpData?.jobInfo?.postDescription || ''
-      } else if (platform.includes('智联')) {
-        jobDescription = rawData.jobDetailData?.position?.desc?.description || rawData.jobDetail?.detailedPosition?.description || ''
-      } else if (platform.includes('51job')) {
-        jobDescription = rawData.jobDescribe || rawData.raw_detail_json?.detailJobInfo?.jobDescribe || ''
-      }
-    }
-
-    if (!jobDescription) {
-      jobDescription = rawData.jobDescription || rawData.jobDesc || job.title
-    }
+    // 3. 提取结构化岗位描述（100% 读库，零 rawData）
+    const jobCtx = buildJobContextFromDb(job)
 
     const userPrompt = `
 === 目标岗位 JD ===
-职位名称：${job.title}
-公司名称：${job.companyName}
-薪资待遇：${job.salary}
-工作地点：${job.location}
-岗位描述与技能要求：
-${jobDescription}
+${jobCtx.structuredText}
 
 === 候选人简历 [版本: ${profileTitle}] ===
 ${resumeContent}

@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { getCompanyProcessor } from '../utils/companyProcessors'
+import { standardizePlatform } from '../utils/parsers'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
@@ -12,12 +13,7 @@ export default defineEventHandler(async (event) => {
   const results: any[] = []
 
   for (const company of body) {
-    let rawPlatform = String(company.platform || company['平台'] || '未知')
-    const lowerPlatform = rawPlatform.toLowerCase()
-    if (lowerPlatform === 'liepin' || lowerPlatform === '猎聘') rawPlatform = '猎聘'
-    else if (lowerPlatform === 'zhilian' || lowerPlatform === '智联') rawPlatform = '智联'
-    else if (lowerPlatform === 'boss' || lowerPlatform === 'boss直聘') rawPlatform = 'Boss直聘'
-    else if (lowerPlatform === '51job') rawPlatform = '51job'
+    const rawPlatform = standardizePlatform(company.platform || company['平台'] || company.sourcePlatform || '未知')
 
     try {
       const processor = getCompanyProcessor(rawPlatform)

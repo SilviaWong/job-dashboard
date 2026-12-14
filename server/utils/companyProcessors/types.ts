@@ -1,4 +1,9 @@
 import { PrismaClient } from '@prisma/client'
+import {
+  extractPlatformCompanyProfile,
+  standardizePlatform,
+  type ParsedCompanyProfile
+} from '../parsers'
 
 export type CompanyProcessor = (company: any, platform: string, prisma: PrismaClient) => Promise<void>
 
@@ -219,105 +224,54 @@ export function pickString(...candidates: any[]): string {
 }
 
 /**
- * 从原始 JSON 对象中提取结构化企业字段 (支持 raw 列表、raw2 主页、raw3 详情页三源合流)
+ * 将 ParsedCompanyProfile 转换为 Prisma 增量更新/创建对象（仅写入非空字段，fillOnly=true 时仅补全已有记录中的空缺字段）
  */
-export function extractCompanyMetadata(raw: any, raw2?: any, raw3?: any) {
-  const r = raw || {}
-  const r2 = raw2 || {}
-  const r3 = raw3 || {}
-
-  // 提取行业：优先取中文文本名称，严格过滤 0 及纯数字分类代码（如 Boss 直聘内部数字 code）
-  const rawIndustry = pickString(
-    r.brandIndustry, r['公司行业'], r.brandComInfo?.industryName, r.compIndustry, r.companyIndustry, r.industryName, r.industryTypeString,
-    r2.brandIndustry, r2.industry, r2.compIndustry, r2.companyIndustry, r2['公司行业'], r2.brandComInfo?.industryName, r2.industryName, r2.industryTypeString,
-    r3.brandIndustry, r3['公司行业'], r3.brandComInfo?.industryName, r3.compIndustry, r3.companyIndustry, r3.industryName, r3.industryTypeString
-  )
-  const industry = (rawIndustry && !/^\d+$/.test(rawIndustry.trim())) ? rawIndustry.trim() : null
-
-  const scale = pickString(
-    r.compScale, r.companyScale, r.companySize, r.companySizeString, r.sizeName, r.brandScaleName, r['公司规模'], r.brandComInfo?.scaleName,
-    r2.compScale, r2.companyScale, r2.companySize, r2.companySizeString, r2.sizeName, r2.brandScaleName, r2['公司规模'], r2.brandComInfo?.scaleName,
-    r3.compScale, r3.companyScale, r3.companySize, r3.companySizeString, r3.sizeName, r3.brandScaleName, r3['公司规模'], r3.brandComInfo?.scaleName
-  )
-
-  const stage = pickString(
-    r.compStage, r.companyStage, r.brandStageName, r.stageName, r.stage, r['融资阶段'], r.brandComInfo?.stageName,
-    r2.compStage, r2.companyStage, r2.brandStageName, r2.stageName, r2.stage, r2['融资阶段'], r2.brandComInfo?.stageName,
-    r3.compStage, r3.companyStage, r3.brandStageName, r3.stageName, r3.stage, r3['融资阶段'], r3.brandComInfo?.stageName
-  )
-
-  const companyType = pickString(
-    r.compKindName, r.companyType, r.companyTypeString, r.property, r['企业类型'],
-    r2.compKindName, r2.companyType, r2.companyTypeString, r2.property, r2['企业类型'],
-    r3.compKindName, r3.companyType, r3.companyTypeString, r3.property, r3['企业类型']
-  )
-
-  const logo = pickString(
-    r.compLogo, r.companyLogo, r.logo, r.brandLogo,
-    r2.compLogo, r2.companyLogo, r2.logo, r2.brandLogo,
-    r3.compLogo, r3.companyLogo, r3.logo, r3.brandLogo
-  )
-
-  let creditCode = pickString(
-    r.creditCode, r.unifiedSocialCreditCode, r.creditNo, r.taxNumber, r.licenseNumber, r.businessLicenseCode, r['统一社会信用代码'],
-    r2.creditCode, r2.unifiedSocialCreditCode, r2.creditNo, r2.taxNumber, r2.licenseNumber, r2.businessLicenseCode, r2['统一社会信用代码'],
-    r3.creditCode, r3.unifiedSocialCreditCode, r3.creditNo, r3.taxNumber, r3.licenseNumber, r3.businessLicenseCode, r3['统一社会信用代码']
-  )
-
-  // 自适应提取 18 位统一社会信用代码 (包含在执照/工商信息对象中)
-  if (!creditCode) {
-    const licSource = r.businessLicense || r2.businessLicense || r3.businessLicense ||
-                      r.license || r2.license || r3.license ||
-                      r.businessInformation || r2.businessInformation || r3.businessInformation ||
-                      r.companyExtDetail || r2.companyExtDetail || r3.companyExtDetail ||
-                      r.raw_company_json || r2.raw_company_json || r3.raw_company_json
-    if (licSource) {
-      try {
-        const licStr = typeof licSource === 'string' ? licSource : JSON.stringify(licSource)
-        const m = licStr.match(/[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}/i)
-        if (m) creditCode = m[0]
-      } catch {}
-    }
-  }
-
-  const tags = r.compTags || r.welfareList || r.labels || r['公司福利'] ||
-               r2.compTags || r2.welfareList || r2.labels || r2['公司福利'] ||
-               r3.compTags || r3.welfareList || r3.labels || r3['公司福利']
-  let welfareList: string | null = null
-  const formatTagItem = (t: any): string => {
-    if (typeof t === 'string') return t.trim()
-    if (typeof t === 'number') return String(t).trim()
-    if (t && typeof t === 'object') {
-      const val = t.name ?? t.text ?? t.label ?? t.value ?? t.title ?? ''
-      return String(val).trim()
-    }
-    return ''
-  }
-
-  if (Array.isArray(tags)) {
-    const list = tags.map(formatTagItem).filter(Boolean)
-    if (list.length > 0) welfareList = JSON.stringify(list)
-  } else if (typeof tags === 'string' && tags.trim()) {
-    try {
-      const parsed = JSON.parse(tags)
-      if (Array.isArray(parsed)) {
-        const list = parsed.map(formatTagItem).filter(Boolean)
-        if (list.length > 0) welfareList = JSON.stringify(list)
+export function buildCompanyProfileUpdate(
+  meta: ParsedCompanyProfile,
+  existing?: Record<string, any> | null,
+  fillOnly = false
+): Record<string, any> {
+  const out: Record<string, any> = {}
+  const keys: (keyof ParsedCompanyProfile)[] = [
+    'industry', 'scale', 'stage', 'companyType', 'creditCode', 'logo', 'welfareList',
+    'address', 'legalPerson', 'registeredCapital', 'establishmentDate', 'businessStatus',
+    'description', 'workTime', 'activeJobsCount'
+  ]
+  for (const k of keys) {
+    const val = meta[k]
+    if (val == null || val === '') continue
+    if (fillOnly && existing) {
+      const cur = existing[k]
+      // 对于 industry 存在纯数字脏值（如 Boss 内部码）允许覆盖；对于 address/description 更长更详细允许覆盖
+      if (k === 'industry' && typeof cur === 'string' && /^\d+$/.test(cur.trim())) {
+        out[k] = val
+      } else if ((k === 'address' || k === 'description') && typeof cur === 'string' && typeof val === 'string' && val.length > cur.length) {
+        out[k] = val
+      } else if (cur == null || cur === '') {
+        out[k] = val
       }
-    } catch {
-      welfareList = JSON.stringify(tags.split(',').map((s: string) => s.trim()).filter(Boolean))
+    } else {
+      out[k] = val
     }
   }
+  return out
+}
 
-  return {
-    industry: industry || null,
-    scale: scale || null,
-    stage: stage || null,
-    companyType: companyType || null,
-    creditCode: creditCode || null,
-    logo: logo || null,
-    welfareList
-  }
+/**
+ * 从原始 JSON 对象中提取结构化企业字段 (支持 raw 列表、raw2 主页、raw3 详情页三源合流，按平台精准分发)
+ */
+export function extractCompanyMetadata(
+  raw: any,
+  raw2?: any,
+  raw3?: any,
+  platform?: string
+): ParsedCompanyProfile {
+  const inferredPlatform = platform ||
+    raw?.sourcePlatform || raw?.platform || raw?.['平台'] ||
+    raw2?.sourcePlatform || raw2?.platform || raw2?.['平台'] ||
+    raw3?.sourcePlatform || raw3?.platform || raw3?.['平台'] ||
+    ''
+  return extractPlatformCompanyProfile(inferredPlatform, raw, raw2, raw3)
 }
 
 export interface DetailCompanyInput {
@@ -379,7 +333,8 @@ export function extractCleanCompanyCard(raw: any, platform: string): any {
  * 将职位详情页抓取到的附带企业工商数据，可靠写入 Company 表的 rawData3，并增量补齐一等公民结构化字段
  */
 export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyInput) {
-  const { companyName, companyFullName, companyId, platform, detailRaw } = input
+  const { companyName, companyFullName, companyId, detailRaw } = input
+  const platform = standardizePlatform(input.platform)
   const cleanName = cleanCompanyName(companyName || '')
   const cleanFullName = cleanCompanyName(companyFullName || '')
   const pureCompanyCard = extractCleanCompanyCard(detailRaw, platform)
@@ -406,24 +361,20 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
     })
   }
 
-  const meta = extractCompanyMetadata(null, null, pureCompanyCard)
+  // 使用完整 detailRaw（含 raw_detail_json/jobDetail 等嵌套节点）解析结构化元数据，rawData3 仅存纯净企业卡片
+  const meta = extractPlatformCompanyProfile(platform, null, null, detailRaw || pureCompanyCard)
   let savedCompanyId: string | null = null
 
   if (existingCompany) {
     savedCompanyId = existingCompany.id
-    // 2. 更新已有企业：存入 rawData3，同时如果原本的结构化字段为空，智能补全
+    const profilePatch = buildCompanyProfileUpdate(meta, existingCompany, true)
+    // 2. 更新已有企业：存入 rawData3，同时增量补齐所有结构化字段
     await safeUpdateCompany(prisma, existingCompany.id, {
       rawData3: stringifiedData,
       updatedAt: updatedAt,
-      ...(cleanFullName && !existingCompany.companyFullName ? { companyFullName: cleanFullName } : {}),
+      ...(cleanFullName && (!existingCompany.companyFullName || (!isCorporateName(existingCompany.companyFullName) && isCorporateName(cleanFullName))) ? { companyFullName: cleanFullName } : {}),
       ...(companyId && !existingCompany.companyId ? { companyId: String(companyId) } : {}),
-      ...(meta.industry && !existingCompany.industry ? { industry: meta.industry } : {}),
-      ...(meta.scale && !existingCompany.scale ? { scale: meta.scale } : {}),
-      ...(meta.stage && !existingCompany.stage ? { stage: meta.stage } : {}),
-      ...(meta.companyType && !existingCompany.companyType ? { companyType: meta.companyType } : {}),
-      ...(meta.creditCode && !existingCompany.creditCode ? { creditCode: meta.creditCode } : {}),
-      ...(meta.logo && !existingCompany.logo ? { logo: meta.logo } : {}),
-      ...(meta.welfareList && !existingCompany.welfareList ? { welfareList: meta.welfareList } : {})
+      ...profilePatch
     })
   } else {
     // 3. 创建新企业：以详情页为第一入口建立档案
@@ -435,13 +386,7 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
           companyId: companyId ? String(companyId) : null,
           sourcePlatform: platform,
           rawData3: stringifiedData,
-          industry: meta.industry || null,
-          scale: meta.scale || null,
-          stage: meta.stage || null,
-          companyType: meta.companyType || null,
-          creditCode: meta.creditCode || null,
-          logo: meta.logo || null,
-          welfareList: meta.welfareList || null
+          ...buildCompanyProfileUpdate(meta, null, false)
         }
       })
       savedCompanyId = created.id
@@ -460,7 +405,8 @@ export async function upsertCompanyFromDetail(prisma: any, input: DetailCompanyI
             rawData3: stringifiedData,
             updatedAt: updatedAt,
             ...(cleanFullName && !retryComp.companyFullName ? { companyFullName: cleanFullName } : {}),
-            ...(companyId && !retryComp.companyId ? { companyId: String(companyId) } : {})
+            ...(companyId && !retryComp.companyId ? { companyId: String(companyId) } : {}),
+            ...buildCompanyProfileUpdate(meta, retryComp, true)
           })
         }
       } else {

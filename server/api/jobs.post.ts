@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { getJobProcessor } from '../utils/jobExtractors'
+import { standardizePlatform } from '../utils/parsers'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
@@ -11,12 +12,7 @@ export default defineEventHandler(async (event) => {
 
   const results = []
   for (const job of body) {
-    let rawPlatform = String(job.platform || job['平台'] || '未知')
-    const lowerPlatform = rawPlatform.toLowerCase()
-    if (lowerPlatform === 'liepin' || lowerPlatform === '猎聘') rawPlatform = '猎聘'
-    else if (lowerPlatform === 'zhilian' || lowerPlatform === '智联') rawPlatform = '智联'
-    else if (lowerPlatform === 'boss' || lowerPlatform === 'boss直聘') rawPlatform = 'Boss直聘'
-    else if (lowerPlatform === '51job') rawPlatform = '51job'
+    const rawPlatform = standardizePlatform(job.platform || job['平台'] || '未知')
 
     const parseDate = (dateStr?: string) => {
       if (!dateStr) return undefined

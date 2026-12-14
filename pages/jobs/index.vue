@@ -264,21 +264,21 @@
 
               <!-- Regular info tags -->
               <span class="tag-item">{{ job.platform }}</span>
-              <span class="tag-item" v-if="job.normalizedData?.city || job.location">
-                {{ [job.normalizedData?.city, job.normalizedData?.area, job.normalizedData?.businessDistrict].filter(Boolean).join('·') }}
+              <span class="tag-item" v-if="job.city || job.location">
+                {{ [job.city, job.area, job.businessDistrict].filter(Boolean).join('·') || job.location }}
               </span>
-              <span class="tag-item">{{ job.normalizedData?.experience || '不限' }}</span>
-              <span class="tag-item">{{ job.normalizedData?.degree || '不限' }}</span>
+              <span class="tag-item">{{ job.experience || '不限' }}</span>
+              <span class="tag-item">{{ job.education || '不限' }}</span>
               <!-- Dynamically render first few tags if available -->
-              <template v-if="job.normalizedData?.skills?.length">
-                <span class="tag-item" v-for="(tag, idx) in job.normalizedData.skills.slice(0, 5)" :key="idx">{{ tag }}</span>
+              <template v-if="Array.isArray(job.skills) && job.skills.length">
+                <span class="tag-item" v-for="(tag, idx) in job.skills.slice(0, 5)" :key="idx">{{ tag }}</span>
               </template>
-              <template v-else-if="job.normalizedData?.welfareList?.length">
-                <span class="tag-item" v-for="(tag, idx) in job.normalizedData.welfareList.slice(0, 5)" :key="idx">{{ tag }}</span>
+              <template v-else-if="Array.isArray(job.welfareList) && job.welfareList.length">
+                <span class="tag-item" v-for="(tag, idx) in job.welfareList.slice(0, 5)" :key="idx">{{ tag }}</span>
               </template>
               <!-- 猎头/代招标签，如果前面有其他标签，加一点间隔 -->
-              <span class="tag-item" style="background-color: #fce4ec; color: #c2185b; border: 1px solid #f8bbd0;" v-if="job.isHeadhunter || job.normalizedData?.isHeadhunter">
-                🤝 猎头代招<span v-if="job.clientCompanyName || job.normalizedData?.clientCompanyName"> ➔ 客户: {{ job.clientCompanyName || job.normalizedData?.clientCompanyName }}</span><span v-if="job.clientIndustry || job.normalizedData?.clientIndustry"> ({{ job.clientIndustry || job.normalizedData?.clientIndustry }})</span>
+              <span class="tag-item" style="background-color: #fce4ec; color: #c2185b; border: 1px solid #f8bbd0;" v-if="job.isHeadhunter">
+                🤝 猎头代招<span v-if="job.clientCompanyName"> ➔ 客户: {{ job.clientCompanyName }}</span><span v-if="job.clientIndustry"> ({{ job.clientIndustry }})</span>
               </span> 
               <!-- 跨平台重复在招岗位标签 -->
               <span class="tag-item" style="background-color: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd;" v-if="job.otherPlatforms && job.otherPlatforms.length > 0">🔗 跨平台同岗 ({{ job.otherPlatforms.join('/') }})</span>
@@ -315,7 +315,7 @@
                   <span class="meta-timeline-hint">🔍 时效脉络</span>
                 </div>
               </el-tooltip>
-              <span class="meta-item meta-job-status">状态: {{ job.normalizedData?.jobStatus || job.status || '-' }}</span>
+              <span class="meta-item meta-job-status">状态: {{ job.status || '-' }}</span>
             </div>
 
             <div class="dashed-divider"></div>
@@ -340,7 +340,7 @@
                 >🤖 AI 诊断</el-button>
                 <el-button round size="small" type="primary" plain @click.stop="copyJobInfo(job)"><el-icon><Copy /></el-icon>&nbsp;一键复制</el-button>
                 <a 
-                  :href="job.normalizedData?.jobUrl || job.jobUrl" 
+                  :href="job.jobUrl" 
                   target="_blank" 
                   rel="noopener noreferrer" 
                   style="text-decoration: none; margin-left: 12px;" 
@@ -1083,7 +1083,7 @@ const handleExtensionWindowEvent = (event) => {
 }
 
 const resolveJobOriginalUrl = (job) => {
-  const direct = (job?.normalizedData?.jobUrl || job?.jobUrl || '').trim()
+  const direct = (job?.jobUrl || '').trim()
   if (direct) return direct
   if (job?.platform === 'Boss直聘' && job?.jobId) {
     return `https://www.zhipin.com/job_detail/${job.jobId}.html`
@@ -2097,16 +2097,16 @@ const copyJobInfo = async (job) => {
   if (!job) return
   try {
     const jobName = job.title || ''
-    const fullName = job.companyFullName || job.normalizedData?.companyFullName || ''
-    const brandName = job.companyName || job.normalizedData?.brandName || ''
+    const fullName = job.companyFullName || ''
+    const brandName = job.companyName || ''
     const companyBase = fullName && brandName && fullName !== brandName ? `${fullName} (${brandName})` : (fullName || brandName || '')
-    const clientCompany = job.clientCompanyName || job.normalizedData?.clientCompanyName || ''
+    const clientCompany = job.clientCompanyName || ''
     const companyDisplay = clientCompany ? `${companyBase} (代招客户：${clientCompany})` : companyBase
-    const experience = job.normalizedData?.experience || '不限'
-    const degree = job.normalizedData?.degree || '不限'
+    const experience = job.experience || '不限'
+    const degree = job.education || '不限'
     
     // 清理职位描述中的 HTML 标签并保留换行
-    const rawDesc = job.normalizedData?.jobDesc || ''
+    const rawDesc = job.jobDesc || ''
     const desc = String(rawDesc)
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/?[^>]+(>|$)/g, "")
@@ -2144,8 +2144,8 @@ const toggleFavorite = async (job) => {
 }
 
 const toggleBlacklist = async (job) => {
-  const fullName = job.companyFullName || job.normalizedData?.companyFullName || ''
-  const brandName = job.companyName || job.normalizedData?.brandName || ''
+  const fullName = job.companyFullName || ''
+  const brandName = job.companyName || ''
   const comp = fullName || brandName
   if (!comp) {
     ElMessage.warning('未获取到该职位的公司名称')
@@ -2162,7 +2162,7 @@ const toggleBlacklist = async (job) => {
         ElMessage.success(`已将【${comp}】移出黑名单`)
         const matchNames = new Set([brandName, fullName, comp].filter(Boolean))
         jobList.value.forEach(j => {
-          const jNames = [j.companyName, j.companyFullName, j.normalizedData?.companyFullName, j.normalizedData?.brandName].filter(Boolean)
+          const jNames = [j.companyName, j.companyFullName].filter(Boolean)
           if (jNames.some(n => matchNames.has(n))) {
             j.isBlacklisted = false
           }
@@ -2185,7 +2185,7 @@ const toggleBlacklist = async (job) => {
         ElMessage.success(`已将【${comp}】加入企业黑名单`)
         const matchNames = new Set([brandName, fullName, comp].filter(Boolean))
         jobList.value.forEach(j => {
-          const jNames = [j.companyName, j.companyFullName, j.normalizedData?.companyFullName, j.normalizedData?.brandName].filter(Boolean)
+          const jNames = [j.companyName, j.companyFullName].filter(Boolean)
           if (jNames.some(n => matchNames.has(n))) {
             j.isBlacklisted = true
           }

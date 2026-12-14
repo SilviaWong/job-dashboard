@@ -1,7 +1,7 @@
 import { getPrisma } from '#prisma'
 import { JobStatus } from '../../../utils/enums'
 import { cleanCompanyName, upsertCompanyFromDetail } from '../companyProcessors/types'
-import { cleanHtmlText } from '../jobNormalizer'
+import { extractPlatformJobDetailPatch, buildJobDetailUpdateFields } from '../parsers'
 
 /**
  * 处理并持久化从【猎聘】平台同步过来的职位详情数据
@@ -131,22 +131,9 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
   })
 
   // =========================================================================
-  // 第四步：联动更新 Job 职位表中的相关字段
+  // 第四步：联动更新 Job 职位表中的全部结构化字段
   // =========================================================================
-  // 4.1 同步更新 Job 表中的公司名、公司全称、代招客户公司以及平台时间与经验要求
-  const publishTime =
-    jdJson.datePosted ||
-    jdJson.supplementalDomData?.cambrianPubDate ||
-    detail['发布时间'] ||
-    ''
-  const updateTime =
-    detail['最后刷新时间'] ||
-    jdJson.supplementalDomData?.cambrianUpDate ||
-    detail['精确更新时间'] ||
-    detail['页面更新时间'] ||
-    jdJson.supplementalDomData?.domUpdateTime ||
-    ''
-  const detailExperience = detail['工作经验'] || jobInfo.requireWorkYears || jdJson.experienceRequirements || ''
+  const detailPatch = extractPlatformJobDetailPatch('猎聘', detail)
 
   const existingTargetJob = await prisma.job.findFirst({
     where: { jobId: String(jobId), platform: standardizedPlatform },
@@ -161,7 +148,12 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
     jobStatus === '已下架' ||
     jobStatus === '停止招聘'
 
+  const patchFields = buildJobDetailUpdateFields(detailPatch, updatedAt)
+  if (existingTargetJob?.platformPublishTime) delete patchFields.platformPublishTime
+  if (existingTargetJob?.experience) delete patchFields.experience
+
   const jobUpdateData: any = {
+    ...patchFields,
     updatedAt: updatedAt,
     lastCheckedAt: updatedAt
   }
@@ -173,6 +165,8 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
 
   if (isHeadhunter) {
     jobUpdateData.isHeadhunter = true
+    jobUpdateData.isSourceHeadhunter = true
+    jobUpdateData.companyId = null
     if (agencyName) {
       jobUpdateData.companyName = agencyName
       jobUpdateData.companyFullName = agencyName
@@ -189,42 +183,29 @@ export async function processLiepinJobDetail(detail: any, rawPlatform: string, p
     }
   }
 
-  if (publishTime && !existingTargetJob?.platformPublishTime) {
-    jobUpdateData.platformPublishTime = String(publishTime).trim()
-  }
-  if (updateTime) {
-    jobUpdateData.platformUpdateTime = String(updateTime).trim()
-  }
-  if (detailExperience && !existingTargetJob?.experience) {
-    jobUpdateData.experience = String(detailExperience).trim()
-  }
-
   await prisma.job.updateMany({
     where: { jobId: String(jobId), platform: standardizedPlatform },
     data: jobUpdateData
   })
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
-  const rawJobDesc = detail['职位描述'] || detail.description || jdJson.description || jdJson.supplementalDomData?.jobDescribe || ''
-  if (rawJobDesc) {
+  if (detailPatch.jobDesc || detailPatch.jobUrl) {
     try {
-      const targetJob = await prisma.job.findFirst({
+      const targetJob = existingTargetJob || await prisma.job.findFirst({
         where: { jobId: String(jobId), platform: standardizedPlatform },
         select: { id: true }
       })
       if (targetJob) {
-        const cleanDesc = cleanHtmlText(rawJobDesc)
-        const jobUrl = detail['抓取源URL'] || detail['职位链接'] || detail.jobUrl || detail.link || jobInfo.link || jdJson.url || ''
         await prisma.jobDetailPayload.upsert({
           where: { jobRecordId: targetJob.id },
           update: {
-            jobDesc: cleanDesc,
-            ...(jobUrl ? { jobUrl } : {})
+            ...(detailPatch.jobDesc ? { jobDesc: detailPatch.jobDesc } : {}),
+            ...(detailPatch.jobUrl ? { jobUrl: detailPatch.jobUrl } : {})
           },
           create: {
             jobRecordId: targetJob.id,
-            jobDesc: cleanDesc,
-            jobUrl: jobUrl || null
+            jobDesc: detailPatch.jobDesc || null,
+            jobUrl: detailPatch.jobUrl || null
           }
         })
       }

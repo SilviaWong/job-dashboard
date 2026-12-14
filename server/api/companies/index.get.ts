@@ -176,6 +176,14 @@ export default defineEventHandler(async (event) => {
           creditCode: true,
           logo: true,
           welfareList: true,
+          address: true,
+          legalPerson: true,
+          registeredCapital: true,
+          establishmentDate: true,
+          businessStatus: true,
+          description: true,
+          workTime: true,
+          activeJobsCount: true,
           updatedAt: true
         }
       })
@@ -242,7 +250,15 @@ export default defineEventHandler(async (event) => {
           companyType: c.companyType,
           creditCode: code,
           logo: c.logo,
-          welfareList: parseJsonStringArray(c.welfareList)
+          welfareList: parseJsonStringArray(c.welfareList),
+          address: c.address || null,
+          legalPerson: c.legalPerson || null,
+          registeredCapital: c.registeredCapital || null,
+          establishmentDate: c.establishmentDate || null,
+          businessStatus: c.businessStatus || null,
+          description: c.description || null,
+          workTime: c.workTime || null,
+          activeJobsCount: c.activeJobsCount ?? null
         })
       } else {
         const existing = legacyCompanyMap.get(fallbackKey)
@@ -254,6 +270,14 @@ export default defineEventHandler(async (event) => {
         if (!existing.stage && c.stage) existing.stage = c.stage
         if (!existing.companyType && c.companyType) existing.companyType = c.companyType
         if (!existing.logo && c.logo) existing.logo = c.logo
+        if (!existing.address && c.address) existing.address = c.address
+        if (!existing.legalPerson && c.legalPerson) existing.legalPerson = c.legalPerson
+        if (!existing.registeredCapital && c.registeredCapital) existing.registeredCapital = c.registeredCapital
+        if (!existing.establishmentDate && c.establishmentDate) existing.establishmentDate = c.establishmentDate
+        if (!existing.businessStatus && c.businessStatus) existing.businessStatus = c.businessStatus
+        if (!existing.description && c.description) existing.description = c.description
+        if (!existing.workTime && c.workTime) existing.workTime = c.workTime
+        if (existing.activeJobsCount == null && c.activeJobsCount != null) existing.activeJobsCount = c.activeJobsCount
         const mergedWelfare = new Set<string>([...(existing.welfareList || []), ...parseJsonStringArray(c.welfareList)])
         existing.welfareList = Array.from(mergedWelfare)
       }
@@ -293,11 +317,16 @@ export default defineEventHandler(async (event) => {
         creditCode: cc.creditCode || null,
         logo: cc.logo || null,
         welfareList: parseJsonStringArray(cc.welfareList),
+        address: cc.address || null,
+        legalPerson: cc.legalPerson || null,
+        registeredCapital: cc.registeredCapital || null,
+        establishmentDate: cc.establishmentDate || null,
+        businessStatus: cc.businessStatus || null,
+        description: cc.description || null,
+        workTime: cc.workTime || null,
+        activeJobsCount: cc.activeJobsCount ?? null,
         aliases: (cc.aliases || []).map((a: any) => a.aliasName),
         platformProfiles: [] as any[],
-        rawData: null as any,
-        rawData2: null as any,
-        rawData3: null as any,
         jobs: [] as any[],
         platformSources: new Set<string>(),
         platformStats: {} as Record<string, { total: number; headhunter: number; direct: number }>,
@@ -328,7 +357,15 @@ export default defineEventHandler(async (event) => {
         companyType: null,
         creditCode: null,
         logo: null,
-        welfareList: []
+        welfareList: [],
+        address: null,
+        legalPerson: null,
+        registeredCapital: null,
+        establishmentDate: null,
+        businessStatus: null,
+        description: null,
+        workTime: null,
+        activeJobsCount: null
       }
       const node = {
         canonicalId: null,
@@ -350,11 +387,16 @@ export default defineEventHandler(async (event) => {
         creditCode: baseCompany.creditCode || null,
         logo: baseCompany.logo || null,
         welfareList: Array.isArray(baseCompany.welfareList) ? baseCompany.welfareList : [],
+        address: baseCompany.address || null,
+        legalPerson: baseCompany.legalPerson || null,
+        registeredCapital: baseCompany.registeredCapital || null,
+        establishmentDate: baseCompany.establishmentDate || null,
+        businessStatus: baseCompany.businessStatus || null,
+        description: baseCompany.description || null,
+        workTime: baseCompany.workTime || null,
+        activeJobsCount: baseCompany.activeJobsCount ?? null,
         aliases: [] as string[],
         platformProfiles: [] as any[],
-        rawData: null as any,
-        rawData2: null as any,
-        rawData3: null as any,
         jobs: [] as any[],
         platformSources: new Set<string>(),
         platformStats: {} as Record<string, { total: number; headhunter: number; direct: number }>,
@@ -374,43 +416,8 @@ export default defineEventHandler(async (event) => {
       const parsedSkills = parseJsonStringArray(job.skills)
       const parsedWelfare = parseJsonStringArray(job.welfareList)
 
-      const normalizedData = {
-        jobUrl: '',
-        publishDate: job.platformPublishTime || '',
-        updateDate: job.platformUpdateTime || '',
-        spiderDate: '',
-        companyIndustry: node.industry || '',
-        companyStage: node.stage || '',
-        companyScale: node.scale || '',
-        brandName: node.companyName,
-        companyFullName: job.companyFullName || job.companyName,
-        companyId: job.companyId || '',
-        hrName: job.hrName || '',
-        hrPosition: job.hrPosition || '',
-        hrCompanyName: job.companyName,
-        welfareList: parsedWelfare,
-        skills: parsedSkills,
-        jobId: job.jobId,
-        jobName: job.title,
-        salaryRange: job.salary,
-        jobDesc: '',
-        experience: job.experience || job.education || '经验不限',
-        degree: job.education || '学历不限',
-        positionType: '',
-        jobTags: parsedSkills.length > 0 ? parsedSkills : parsedTags,
-        city: job.city || '',
-        area: job.area || '',
-        businessDistrict: job.businessDistrict || '',
-        address: job.address || '',
-        isHeadhunter: !!job.isHeadhunter,
-        clientCompanyName: job.clientCompanyName || '',
-        dataSource: job.dataSource || '',
-        jobStatus: job.status || '',
-        hrActiveStatus: job.hrActiveStatus || '',
-        hrActiveLevel: job.hrActiveLevel || 'unknown'
-      }
-
-      const { tags: _tags, ...jobWithoutRawData } = job as any
+      const { tags: _tags, skills: _skills, welfareList: _welfare, ...jobWithoutRawData } = job as any
+      const isEffectiveAgency = !!(job.isHeadhunter || node.isAgency)
       const companySummary = {
         canonicalId: node.canonicalId,
         companyName: node.companyName,
@@ -422,14 +429,46 @@ export default defineEventHandler(async (event) => {
         scale: node.scale,
         stage: node.stage,
         companyType: node.companyType,
-        creditCode: node.creditCode
+        creditCode: node.creditCode,
+        address: node.address,
+        legalPerson: node.legalPerson,
+        registeredCapital: node.registeredCapital,
+        establishmentDate: node.establishmentDate,
+        businessStatus: node.businessStatus,
+        description: node.description,
+        workTime: node.workTime,
+        activeJobsCount: node.activeJobsCount
       }
 
       return {
         ...jobWithoutRawData,
         ...extra,
+        companyFullName: job.companyFullName || node.companyFullName || job.companyName,
+        companyIndustry: isEffectiveAgency ? '人力资源服务' : (node.industry || ''),
+        companyStage: isEffectiveAgency ? '' : (node.stage || ''),
+        companyScale: isEffectiveAgency ? '' : (node.scale || ''),
+        city: job.city || '',
+        area: job.area || '',
+        businessDistrict: job.businessDistrict || '',
+        address: job.address || '',
+        experience: job.experience || '经验不限',
+        education: job.education || '学历不限',
+        hrName: job.hrName || '',
+        hrPosition: job.hrPosition || '',
+        hrActiveStatus: job.hrActiveStatus || '',
+        hrActiveLevel: job.hrActiveLevel || 'unknown',
+        platformPublishTime: job.platformPublishTime || '',
+        platformUpdateTime: job.platformUpdateTime || '',
+        isHeadhunter: isEffectiveAgency,
+        clientCompanyName: job.clientCompanyName || '',
+        clientIndustry: job.clientIndustry || '',
+        clientScale: job.clientScale || '',
+        clientStage: job.clientStage || '',
+        jobDesc: '',
+        jobUrl: '',
         tags: parsedTags,
-        normalizedData,
+        skills: parsedSkills,
+        welfareList: parsedWelfare,
         aiResult: aiResultMap[job.jobId] || null,
         company: companySummary,
         isBlacklisted:
@@ -711,12 +750,19 @@ export default defineEventHandler(async (event) => {
     const startIndex = (page - 1) * pageSize
     const paginatedArray = finalArray.slice(startIndex, startIndex + pageSize)
 
-    // 7. 仅为当前分页的 20 家企业按需加载多平台原始明细档案（platformProfiles）与原始 JSON 快照
+    // 7. 仅为当前分页的 20 家企业按需加载多平台结构化明细档案（platformProfiles），严禁读取或 JSON.parse rawData
     const pagedCompanyRecordIds: string[] = []
     for (const company of paginatedArray) {
       if (Array.isArray(company._recordIds)) {
         pagedCompanyRecordIds.push(...company._recordIds)
       }
+    }
+
+    const computeStructuredRichness = (rec: any): number => {
+      if (rec.creditCode || rec.description || rec.legalPerson || rec.activeJobsCount != null) return 3
+      if (rec.address || rec.companyType || rec.welfareList) return 2
+      if (rec.industry || rec.scale || rec.stage || rec.logo) return 1
+      return 0
     }
 
     if (pagedCompanyRecordIds.length > 0) {
@@ -735,12 +781,18 @@ export default defineEventHandler(async (event) => {
           stage: true,
           companyType: true,
           creditCode: true,
+          logo: true,
           welfareList: true,
+          address: true,
+          legalPerson: true,
+          registeredCapital: true,
+          establishmentDate: true,
+          businessStatus: true,
+          description: true,
+          workTime: true,
+          activeJobsCount: true,
           isAgency: true,
-          updatedAt: true,
-          rawData: true,
-          rawData2: true,
-          rawData3: true
+          updatedAt: true
         }
       })
       const detailMap = new Map(sourceDetails.map(r => [r.id, r]))
@@ -751,37 +803,46 @@ export default defineEventHandler(async (event) => {
           const recs = company._recordIds
             .map((recId: string) => detailMap.get(recId))
             .filter(Boolean)
-            .sort((a: any, b: any) => getSourceRichnessLevel(b) - getSourceRichnessLevel(a))
+            .sort((a: any, b: any) => computeStructuredRichness(b) - computeStructuredRichness(a))
 
-          for (const rawRec of recs) {
-            const richnessLevel = getSourceRichnessLevel(rawRec)
+          for (const rec of recs) {
+            const richnessLevel = computeStructuredRichness(rec)
             profiles.push({
-              id: rawRec.id,
-              platform: rawRec.sourcePlatform,
-              companyId: rawRec.companyId || '',
-              companyName: rawRec.companyName,
-              companyFullName: rawRec.companyFullName || '',
-              industry: rawRec.industry || '',
-              scale: rawRec.scale || '',
-              stage: rawRec.stage || '',
-              companyType: rawRec.companyType || '',
-              creditCode: rawRec.creditCode || '',
-              welfareList: parseJsonStringArray(rawRec.welfareList),
-              isAgency: Boolean(rawRec.isAgency),
+              id: rec.id,
+              platform: rec.sourcePlatform,
+              companyId: rec.companyId || '',
+              companyName: rec.companyName,
+              companyFullName: rec.companyFullName || '',
+              industry: rec.industry || '',
+              scale: rec.scale || '',
+              stage: rec.stage || '',
+              companyType: rec.companyType || '',
+              creditCode: rec.creditCode || '',
+              logo: rec.logo || '',
+              welfareList: parseJsonStringArray(rec.welfareList),
+              address: rec.address || '',
+              legalPerson: rec.legalPerson || '',
+              registeredCapital: rec.registeredCapital || '',
+              establishmentDate: rec.establishmentDate || '',
+              businessStatus: rec.businessStatus || '',
+              description: rec.description || '',
+              workTime: rec.workTime || '',
+              activeJobsCount: rec.activeJobsCount ?? null,
+              isAgency: Boolean(rec.isAgency),
               richnessLevel,
               richnessLabel: getSourceRichnessLabel(richnessLevel),
-              updatedAt: rawRec.updatedAt
+              updatedAt: rec.updatedAt
             })
 
-            if (!company.rawData2 && rawRec.rawData2) {
-              try { company.rawData2 = JSON.parse(rawRec.rawData2) } catch {}
-            }
-            if (!company.rawData3 && rawRec.rawData3) {
-              try { company.rawData3 = JSON.parse(rawRec.rawData3) } catch {}
-            }
-            if (!company.rawData && rawRec.rawData) {
-              try { company.rawData = JSON.parse(rawRec.rawData) } catch {}
-            }
+            // 若主档尚未回填某些结构化字段，从源明细结构化列补齐（零 rawData 解析）
+            if (!company.address && rec.address) company.address = rec.address
+            if (!company.legalPerson && rec.legalPerson) company.legalPerson = rec.legalPerson
+            if (!company.registeredCapital && rec.registeredCapital) company.registeredCapital = rec.registeredCapital
+            if (!company.establishmentDate && rec.establishmentDate) company.establishmentDate = rec.establishmentDate
+            if (!company.businessStatus && rec.businessStatus) company.businessStatus = rec.businessStatus
+            if (!company.description && rec.description) company.description = rec.description
+            if (!company.workTime && rec.workTime) company.workTime = rec.workTime
+            if (company.activeJobsCount == null && rec.activeJobsCount != null) company.activeJobsCount = rec.activeJobsCount
           }
         }
         company.platformProfiles = profiles
@@ -793,7 +854,7 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // 8. 仅为当前分页返回的企业职位按需加载 jobDesc / jobUrl
+    // 8. 仅为当前分页返回的企业职位按需加载 jobDesc / jobUrl（直接挂载到扁平职位字段）
     const pagedJobRecordIds: string[] = []
     for (const company of paginatedArray) {
       for (const j of (company.jobs || [])) {
@@ -818,10 +879,6 @@ export default defineEventHandler(async (event) => {
         for (const j of (company.jobs || [])) {
           const payload = payloadMap.get(j.id)
           if (payload) {
-            if (j.normalizedData) {
-              j.normalizedData.jobDesc = payload.jobDesc || ''
-              j.normalizedData.jobUrl = payload.jobUrl || ''
-            }
             j.jobUrl = payload.jobUrl || ''
             j.jobDesc = payload.jobDesc || ''
           }

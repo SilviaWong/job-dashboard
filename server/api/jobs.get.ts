@@ -1,5 +1,4 @@
 import { getPrisma } from '#prisma'
-import { normalizeJobData } from '../utils/jobNormalizer'
 import { resolveCityCode, STANDARD_CITY_CODE_MAP } from '../utils/jobDataParser'
 import { JobStatus } from '../../utils/enums'
 
@@ -235,15 +234,9 @@ export default defineEventHandler(async (event) => {
       aiScoreMap = new Map(aiResults.map(r => [r.jobId, r.score ?? -1]))
     }
     
-    // Missing Detail Filter (全平台通用：使用 platform::jobId 集合在内存判断，避免 notIn 生成超长 SQL 变量)
-    let existingDetailKeySet = new Set<string>()
+    // Missing Detail Filter (直接使用数据库原生索引字段 Job.hasDetail，无需全量扫描 job_details 表)
     if (filterMissingDetail) {
-      const detailWhere = (platform && platform !== 'all') ? { platform } : undefined
-      const existingDetails = await prisma.jobDetail.findMany({
-        select: { jobId: true, platform: true },
-        ...(detailWhere ? { where: detailWhere } : {})
-      })
-      existingDetailKeySet = new Set(existingDetails.map(d => `${d.platform}::${d.jobId}`))
+      whereClause.hasDetail = false
     }
 
     // Pre-fetch blacklisted companies for DB-level filtering if needed (双向穿透：同时检查品牌名、工商全称与代招公司)
@@ -334,6 +327,9 @@ export default defineEventHandler(async (event) => {
       hrName: true,
       hrPosition: true,
       isHeadhunter: true,
+      isSourceHeadhunter: true,
+      hasDetail: true,
+      detailFetchedAt: true,
       canonicalId: true,
       clientCompanyName: true,
       clientIndustry: true,
@@ -363,8 +359,8 @@ export default defineEventHandler(async (event) => {
       }
     }
     
-    // 仅在勾选了依赖内存集合或 AI 评分排序/门槛的条件时采用轻量级两阶段查询；常规查询 100% 走纯数据库原生分页
-    if (aiDiagnosisFilter !== 'all' || filterMissingDetail || isAiScoreSort || minAiScore > 0) {
+    // 仅在勾选了依赖 AI 评分排序/门槛的条件时采用轻量级两阶段查询；常规及缺详情查询 100% 走纯数据库原生分页
+    if (aiDiagnosisFilter !== 'all' || isAiScoreSort || minAiScore > 0) {
       const allJobStubs = await prisma.job.findMany({
         where: whereClause,
         select: {
@@ -377,13 +373,6 @@ export default defineEventHandler(async (event) => {
       })
       
       let filteredStubs = allJobStubs.filter(job => {
-        // Missing Detail Filter (all platforms)
-        if (filterMissingDetail) {
-          if (existingDetailKeySet.has(`${job.platform}::${job.jobId}`)) {
-            return false
-          }
-        }
-
         // AI Diagnosis Filter
         if (aiDiagnosisFilter === 'diagnosed' && !aiDiagnosedJobIdsSet.has(job.jobId)) {
           return false
@@ -460,7 +449,15 @@ export default defineEventHandler(async (event) => {
         stage: true,
         companyType: true,
         creditCode: true,
-        logo: true
+        logo: true,
+        address: true,
+        legalPerson: true,
+        registeredCapital: true,
+        establishmentDate: true,
+        businessStatus: true,
+        description: true,
+        workTime: true,
+        activeJobsCount: true
       }
     }) : []
     const canonicalMap = Object.fromEntries(canonicalCompanies.map(c => [c.id, c]))
@@ -485,6 +482,14 @@ export default defineEventHandler(async (event) => {
         companyType: true,
         creditCode: true,
         logo: true,
+        address: true,
+        legalPerson: true,
+        registeredCapital: true,
+        establishmentDate: true,
+        businessStatus: true,
+        description: true,
+        workTime: true,
+        activeJobsCount: true,
         isAgency: true
       }
     }) : [];
@@ -529,7 +534,7 @@ export default defineEventHandler(async (event) => {
       return trimmed
     }
 
-    // Merge everything for the frontend (直接利用结构化数据，告别运行时大规模 JSON.parse 与正则)
+    // 直接返回扁平结构化数据库字段（前端直读，告别 normalizedData 兼容包装层与运行时 rawData）
     const mergedJobs = jobs.map(job => {
       let parsedTags: string[] = []
       if (job.tags) {
@@ -541,17 +546,19 @@ export default defineEventHandler(async (event) => {
         } catch (e) { }
       }
 
-      let parsedSkills = []
+      let parsedSkills: string[] = []
       if (job.skills) {
         try {
-          parsedSkills = JSON.parse(job.skills)
+          const res = JSON.parse(job.skills)
+          if (Array.isArray(res)) parsedSkills = res
         } catch (e) { }
       }
 
-      let parsedWelfare = []
+      let parsedWelfare: string[] = []
       if (job.welfareList) {
         try {
-          parsedWelfare = JSON.parse(job.welfareList)
+          const res = JSON.parse(job.welfareList)
+          if (Array.isArray(res)) parsedWelfare = res
         } catch (e) { }
       }
 
@@ -570,51 +577,21 @@ export default defineEventHandler(async (event) => {
             stage: canonicalInfo.stage || rawCompanyInfo?.stage || null,
             companyType: canonicalInfo.companyType || rawCompanyInfo?.companyType || null,
             creditCode: canonicalInfo.creditCode || rawCompanyInfo?.creditCode || null,
-            logo: canonicalInfo.logo || rawCompanyInfo?.logo || null
+            logo: canonicalInfo.logo || rawCompanyInfo?.logo || null,
+            address: canonicalInfo.address || rawCompanyInfo?.address || null,
+            legalPerson: canonicalInfo.legalPerson || rawCompanyInfo?.legalPerson || null,
+            registeredCapital: canonicalInfo.registeredCapital || rawCompanyInfo?.registeredCapital || null,
+            establishmentDate: canonicalInfo.establishmentDate || rawCompanyInfo?.establishmentDate || null,
+            businessStatus: canonicalInfo.businessStatus || rawCompanyInfo?.businessStatus || null,
+            description: canonicalInfo.description || rawCompanyInfo?.description || null,
+            workTime: canonicalInfo.workTime || rawCompanyInfo?.workTime || null,
+            activeJobsCount: canonicalInfo.activeJobsCount ?? rawCompanyInfo?.activeJobsCount ?? null
           }
         : rawCompanyInfo;
       const isEffectiveAgency = !!(job.isHeadhunter || companyInfo?.isAgency);
-      let compIndustry = isEffectiveAgency ? '人力资源服务' : (companyInfo?.industry || '');
-
-      const normalizedData = {
-        jobUrl: job.detailPayload?.jobUrl || '',
-        publishDate: cleanField(job.platformPublishTime),
-        updateDate: cleanField(job.platformUpdateTime),
-        spiderDate: '',
-        companyIndustry: compIndustry,
-        companyStage: isEffectiveAgency ? '' : (companyInfo?.stage || ''),
-        companyScale: isEffectiveAgency ? '' : (companyInfo?.scale || ''),
-        brandName: job.companyName,
-        companyFullName: companyInfo?.companyFullName || job.companyFullName || job.companyName,
-        companyId: job.companyId || '',
-        hrName: cleanField(job.hrName),
-        hrPosition: cleanField(job.hrPosition),
-        hrCompanyName: job.companyName,
-        welfareList: parsedWelfare,
-        skills: parsedSkills,
-        jobId: job.jobId,
-        jobName: job.title,
-        salaryRange: job.salary,
-        jobDesc: job.detailPayload?.jobDesc || '暂无描述',
-        experience: cleanField(job.experience) || '经验不限',
-        degree: cleanField(job.education) || '学历不限',
-        positionType: '',
-        jobTags: parsedSkills,
-        city: cleanField(job.city) || '上海',
-        cityCode: cleanField(job.cityCode) || '310100',
-        area: cleanField(job.area),
-        businessDistrict: cleanField(job.businessDistrict),
-        address: cleanField(job.address),
-        isHeadhunter: isEffectiveAgency,
-        clientCompanyName: cleanField(job.clientCompanyName),
-        clientIndustry: cleanField(job.clientIndustry),
-        clientScale: cleanField(job.clientScale),
-        clientStage: cleanField(job.clientStage),
-        dataSource: job.dataSource || '',
-        jobStatus: job.status || '',
-        hrActiveStatus: cleanField(job.hrActiveStatus),
-        hrActiveLevel: job.hrActiveLevel || 'unknown'
-      }
+      const companyIndustry = isEffectiveAgency ? '人力资源服务' : (companyInfo?.industry || '');
+      const companyStage = isEffectiveAgency ? '' : (companyInfo?.stage || '');
+      const companyScale = isEffectiveAgency ? '' : (companyInfo?.scale || '');
 
       // 计算其他平台同时发布的记录
       const coKey = (job.companyFullName || job.companyName || '').trim()
@@ -624,12 +601,37 @@ export default defineEventHandler(async (event) => {
       const matchedPlatforms = crossPlatformMap.get(comboKey) || []
       const otherPlatforms = matchedPlatforms.filter(p => p !== job.platform)
 
-      const { tags, detailPayload, ...jobWithoutPayload } = job;
+      const { tags: _tags, detailPayload, skills: _skills, welfareList: _welfareList, ...jobWithoutPayload } = job;
 
       return {
         ...jobWithoutPayload,
+        companyFullName: companyInfo?.companyFullName || job.companyFullName || job.companyName,
+        companyIndustry,
+        companyStage,
+        companyScale,
+        city: cleanField(job.city) || '上海',
+        cityCode: cleanField(job.cityCode) || '310100',
+        area: cleanField(job.area),
+        businessDistrict: cleanField(job.businessDistrict),
+        address: cleanField(job.address),
+        experience: cleanField(job.experience) || '经验不限',
+        education: cleanField(job.education) || '学历不限',
+        hrName: cleanField(job.hrName),
+        hrPosition: cleanField(job.hrPosition),
+        hrActiveStatus: cleanField(job.hrActiveStatus),
+        hrActiveLevel: job.hrActiveLevel || 'unknown',
+        platformPublishTime: cleanField(job.platformPublishTime),
+        platformUpdateTime: cleanField(job.platformUpdateTime),
+        isHeadhunter: isEffectiveAgency,
+        clientCompanyName: cleanField(job.clientCompanyName),
+        clientIndustry: cleanField(job.clientIndustry),
+        clientScale: cleanField(job.clientScale),
+        clientStage: cleanField(job.clientStage),
+        jobDesc: detailPayload?.jobDesc || '暂无描述',
+        jobUrl: detailPayload?.jobUrl || '',
         tags: parsedTags,
-        normalizedData: normalizedData,
+        skills: parsedSkills,
+        welfareList: parsedWelfare,
         otherPlatforms: otherPlatforms,
         aiResult: aiResultMap[job.jobId] || null,
         company: companyInfo,

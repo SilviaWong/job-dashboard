@@ -1,7 +1,7 @@
 import { getPrisma } from '#prisma'
 import { JobStatus } from '../../../utils/enums'
 import { cleanCompanyName, upsertCompanyFromDetail } from '../companyProcessors/types'
-import { cleanHtmlText } from '../jobNormalizer'
+import { extractPlatformJobDetailPatch, buildJobDetailUpdateFields } from '../parsers'
 
 /**
  * 处理并持久化从【前程无忧 51job】平台同步过来的职位详情数据
@@ -109,16 +109,11 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
   })
 
   // =========================================================================
-  // 第四步：联动更新 Job 职位表中的相关字段
+  // 第四步：联动更新 Job 职位表中的全部结构化字段（含地址/技能/福利/HR/精确薪资/经验/详情标记）
   // =========================================================================
-  // 提取 51job 核心加密企业 ID (encryCompanyId)，该 ID 与 Job 表和 Company 表的主键保持一致
   const encryCompanyId = detail.encryCompanyId || pcInfo.encryCompanyId || detail.encCoId || ''
   const numericCompanyId = detail['公司ID'] || detail.companyId || detailJobInfo.coId || coInfo.coid || ''
-
-  // 4.1 同步更新 Job 表中的公司全称 companyFullName、companyId 以及平台时间
-  const publishTime = detail['发布时间'] || detailJobInfo.issueDate || ''
-  const updateTime = detail['页面更新时间'] || detailJobInfo.updateDateTime || publishTime || ''
-  const detailExperience = detail['工作经验'] || detailJobInfo.workYearString || ''
+  const detailPatch = extractPlatformJobDetailPatch('51job', detail)
 
   const isExpired =
     isInvalidPage ||
@@ -129,6 +124,7 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
     jobStatus === '职位已下架'
 
   const jobUpdateData: any = {
+    ...buildJobDetailUpdateFields(detailPatch, updatedAt),
     updatedAt: updatedAt,
     lastCheckedAt: updatedAt
   }
@@ -139,9 +135,6 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
   }
   if (companyFullName) jobUpdateData.companyFullName = companyFullName
   if (encryCompanyId) jobUpdateData.companyId = String(encryCompanyId)
-  if (publishTime) jobUpdateData.platformPublishTime = String(publishTime).trim()
-  if (updateTime) jobUpdateData.platformUpdateTime = String(updateTime).trim()
-  if (detailExperience) jobUpdateData.experience = String(detailExperience).trim()
 
   await prisma.job.updateMany({
     where: { jobId: String(jobId), platform: standardizedPlatform },
@@ -149,26 +142,23 @@ export async function process51JobDetail(detail: any, rawPlatform: string, prism
   })
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
-  const rawJobDesc = detail['职位描述'] || detail.jobDescribe || detailJobInfo.jobDescribe || ''
-  if (rawJobDesc) {
+  if (detailPatch.jobDesc || detailPatch.jobUrl) {
     try {
       const targetJob = await prisma.job.findFirst({
         where: { jobId: String(jobId), platform: standardizedPlatform },
         select: { id: true }
       })
       if (targetJob) {
-        const cleanDesc = cleanHtmlText(rawJobDesc)
-        const jobUrl = detail['抓取源URL'] || detail.jobHref || detail.jobUrl || detailJobInfo.jobHref || ''
         await prisma.jobDetailPayload.upsert({
           where: { jobRecordId: targetJob.id },
           update: {
-            jobDesc: cleanDesc,
-            ...(jobUrl ? { jobUrl } : {})
+            ...(detailPatch.jobDesc ? { jobDesc: detailPatch.jobDesc } : {}),
+            ...(detailPatch.jobUrl ? { jobUrl: detailPatch.jobUrl } : {})
           },
           create: {
             jobRecordId: targetJob.id,
-            jobDesc: cleanDesc,
-            jobUrl: jobUrl || null
+            jobDesc: detailPatch.jobDesc || null,
+            jobUrl: detailPatch.jobUrl || null
           }
         })
       }

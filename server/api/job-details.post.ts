@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { getJobDetailProcessor } from '../utils/jobDetailProcessors'
+import { standardizePlatform } from '../utils/parsers'
 
 // 统一处理从各个平台接收到的职位详情数据
 export default defineEventHandler(async (event) => {
@@ -24,11 +25,7 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    const lowerPlatform = rawPlatform.toLowerCase()
-    if (lowerPlatform === 'liepin' || lowerPlatform === '猎聘') rawPlatform = '猎聘'
-    else if (lowerPlatform === 'zhilian' || lowerPlatform === '智联') rawPlatform = '智联'
-    else if (lowerPlatform === 'boss' || lowerPlatform === 'boss直聘') rawPlatform = 'Boss直聘'
-    else if (lowerPlatform === '51job') rawPlatform = '51job'
+    rawPlatform = standardizePlatform(rawPlatform)
 
     const processor = getJobDetailProcessor(rawPlatform)
     

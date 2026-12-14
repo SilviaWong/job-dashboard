@@ -1,10 +1,11 @@
 import type { JobProcessor } from './types'
-import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
+import { cleanCompanyName, buildCompanyProfileUpdate, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
 import { syncJobCanonicalAfterSave } from '../canonicalCompany'
 import { parseSalaryRange, parseExperienceYears, resolveStandardCity } from '../jobDataParser'
+import { extractPlatformCompanyProfile } from '../parsers'
 
 export const processZhilianJob: JobProcessor = async (job, platform, prisma) => {
   // 智联招聘的数据抓取存在多种格式：
@@ -286,7 +287,7 @@ export const processZhilianJob: JobProcessor = async (job, platform, prisma) => 
       })
     }
 
-    const meta = extractCompanyMetadata(job, companyRawData)
+    const meta = extractPlatformCompanyProfile('智联', companyRawData, null, job)
 
     // 第三步：执行入库操作
     if (existingCompany) {
@@ -296,13 +297,7 @@ export const processZhilianJob: JobProcessor = async (job, platform, prisma) => 
         needUpdate.companyFullName = finalFullName
       }
       if (!existingCompany.companyId && companyId) needUpdate.companyId = String(companyId)
-      if (!existingCompany.industry && meta.industry) needUpdate.industry = meta.industry
-      if (!existingCompany.scale && meta.scale) needUpdate.scale = meta.scale
-      if (!existingCompany.stage && meta.stage) needUpdate.stage = meta.stage
-      if (!existingCompany.companyType && meta.companyType) needUpdate.companyType = meta.companyType
-      if (!existingCompany.creditCode && meta.creditCode) needUpdate.creditCode = meta.creditCode
-      if (!existingCompany.logo && meta.logo) needUpdate.logo = meta.logo
-      if (!existingCompany.welfareList && meta.welfareList) needUpdate.welfareList = meta.welfareList
+      Object.assign(needUpdate, buildCompanyProfileUpdate(meta, existingCompany, true))
 
       // 如果已有 rawData 过于简陋（如小于 100 字节），更新为完整企业元数据
       if (!existingCompany.rawData || existingCompany.rawData.length < 100) {
@@ -322,13 +317,7 @@ export const processZhilianJob: JobProcessor = async (job, platform, prisma) => 
             companyFullName: finalFullName ? String(finalFullName) : '',
             sourcePlatform: '智联',
             companyId: companyId ? String(companyId) : '',
-            industry: meta.industry || undefined,
-            scale: meta.scale || undefined,
-            stage: meta.stage || undefined,
-            companyType: meta.companyType || undefined,
-            creditCode: meta.creditCode || undefined,
-            logo: meta.logo || undefined,
-            welfareList: meta.welfareList || undefined,
+            ...buildCompanyProfileUpdate(meta, null, false),
             rawData: JSON.stringify(companyRawData)
           }
         })
@@ -347,13 +336,7 @@ export const processZhilianJob: JobProcessor = async (job, platform, prisma) => 
               needUpdate.companyFullName = finalFullName
             }
             if (!newlyInserted.companyId && companyId) needUpdate.companyId = String(companyId)
-            if (!newlyInserted.industry && meta.industry) needUpdate.industry = meta.industry
-            if (!newlyInserted.scale && meta.scale) needUpdate.scale = meta.scale
-            if (!newlyInserted.stage && meta.stage) needUpdate.stage = meta.stage
-            if (!newlyInserted.companyType && meta.companyType) needUpdate.companyType = meta.companyType
-            if (!newlyInserted.creditCode && meta.creditCode) needUpdate.creditCode = meta.creditCode
-            if (!newlyInserted.logo && meta.logo) needUpdate.logo = meta.logo
-            if (!newlyInserted.welfareList && meta.welfareList) needUpdate.welfareList = meta.welfareList
+            Object.assign(needUpdate, buildCompanyProfileUpdate(meta, newlyInserted, true))
             if (Object.keys(needUpdate).length > 0) {
               needUpdate.updatedAt = new Date()
               await safeUpdateCompany(prisma, newlyInserted.id, needUpdate)

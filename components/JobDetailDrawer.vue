@@ -34,59 +34,59 @@
           
             <div class="detail-sub-header">
               <span class="company-text"><el-icon><Building /></el-icon> {{ job.companyFullName || job.companyName || '-' }}</span>
-              <template v-if="(job.isHeadhunter || job.normalizedData?.isHeadhunter) && (job.clientCompanyName || job.normalizedData?.clientCompanyName)">
+              <template v-if="job.isHeadhunter && job.clientCompanyName">
                 <span class="divider">|</span>
                 <span class="client-company-sub">
                   <span class="client-label">代招客户：</span>
-                  <span class="client-val">{{ job.clientCompanyName || job.normalizedData?.clientCompanyName }}</span>
+                  <span class="client-val">{{ job.clientCompanyName }}</span>
                 </span>
               </template>
               <span class="divider">|</span>
-              <span class="location-text"><el-icon><MapPin /></el-icon> {{ [job.normalizedData?.city, job.normalizedData?.area, job.normalizedData?.businessDistrict].filter(Boolean).join('·') }}</span>
+              <span class="location-text"><el-icon><MapPin /></el-icon> {{ [job.city, job.area, job.businessDistrict].filter(Boolean).join('·') || job.location || '-' }}</span>
             </div>
           
-            <div class="detail-address" v-if="job.normalizedData?.address">
-              <span><el-icon><Map /></el-icon> {{ job.normalizedData.address }}</span>
+            <div class="detail-address" v-if="job.address">
+              <span><el-icon><Map /></el-icon> {{ job.address }}</span>
             </div>
 
             <div class="detail-badges">
               <el-tag effect="light" type="info" size="large" class="badge-tag"><el-icon><Globe /></el-icon> {{ job.platform }}</el-tag>
-              <el-tag effect="light" type="info" size="large" class="badge-tag"><el-icon><Briefcase /></el-icon> {{ job.normalizedData?.experience || '经验不限' }}</el-tag>
-              <el-tag effect="light" type="info" size="large" class="badge-tag"><el-icon><GraduationCap /></el-icon> {{ job.normalizedData?.degree || '学历不限' }}</el-tag>
-              <el-tag v-if="job.isHeadhunter || job.normalizedData?.isHeadhunter" effect="light" size="large" class="badge-tag" style="background-color: #fce4ec; color: #c2185b; border: 1px solid #f8bbd0;">
+              <el-tag effect="light" type="info" size="large" class="badge-tag"><el-icon><Briefcase /></el-icon> {{ job.experience || '经验不限' }}</el-tag>
+              <el-tag effect="light" type="info" size="large" class="badge-tag"><el-icon><GraduationCap /></el-icon> {{ job.education || '学历不限' }}</el-tag>
+              <el-tag v-if="job.isHeadhunter" effect="light" size="large" class="badge-tag" style="background-color: #fce4ec; color: #c2185b; border: 1px solid #f8bbd0;">
                 <el-icon><UserCheck /></el-icon>&nbsp;猎头/代招岗位
-                <span v-if="job.clientCompanyName || job.normalizedData?.clientCompanyName" style="font-weight: 500; margin-left: 4px;">
-                  （客户：{{ job.clientCompanyName || job.normalizedData?.clientCompanyName }}）
+                <span v-if="job.clientCompanyName" style="font-weight: 500; margin-left: 4px;">
+                  （客户：{{ job.clientCompanyName }}）
                 </span>
               </el-tag>
             </div>
 
             <div class="section-title"><el-icon><BarChart /></el-icon> 岗位概览</div>
             <div class="stats-grid">
-              <div class="stat-box" v-if="(job.isHeadhunter || job.normalizedData?.isHeadhunter) && (job.clientCompanyName || job.normalizedData?.clientCompanyName)">
+              <div class="stat-box" v-if="job.isHeadhunter && job.clientCompanyName">
                 <span class="stat-label">代招客户公司</span>
-                <span class="stat-value client-company-highlight" :title="job.clientCompanyName || job.normalizedData?.clientCompanyName">
-                  {{ job.clientCompanyName || job.normalizedData?.clientCompanyName }}
+                <span class="stat-value client-company-highlight" :title="job.clientCompanyName">
+                  {{ job.clientCompanyName }}
                 </span>
               </div>
-              <div class="stat-box" v-if="(job.isHeadhunter || job.normalizedData?.isHeadhunter) && (job.clientIndustry || job.normalizedData?.clientIndustry)">
+              <div class="stat-box" v-if="job.isHeadhunter && job.clientIndustry">
                 <span class="stat-label">目标客户行业</span>
-                <span class="stat-value" style="color: #1976d2; font-weight: 600;">{{ job.clientIndustry || job.normalizedData?.clientIndustry }}</span>
+                <span class="stat-value" style="color: #1976d2; font-weight: 600;">{{ job.clientIndustry }}</span>
               </div>
-              <div class="stat-box" v-if="(job.isHeadhunter || job.normalizedData?.isHeadhunter) && (job.clientScale || job.normalizedData?.clientScale)">
+              <div class="stat-box" v-if="job.isHeadhunter && job.clientScale">
                 <span class="stat-label">目标客户规模</span>
-                <span class="stat-value" style="color: #2e7d32; font-weight: 600;">{{ job.clientScale || job.normalizedData?.clientScale }}</span>
+                <span class="stat-value" style="color: #2e7d32; font-weight: 600;">{{ job.clientScale }}</span>
               </div>
-              <div class="stat-box" v-if="(job.isHeadhunter || job.normalizedData?.isHeadhunter) && (job.clientStage || job.normalizedData?.clientStage)">
+              <div class="stat-box" v-if="job.isHeadhunter && job.clientStage">
                 <span class="stat-label">目标客户阶段</span>
-                <span class="stat-value" style="color: #ed6c02; font-weight: 600;">{{ job.clientStage || job.normalizedData?.clientStage }}</span>
+                <span class="stat-value" style="color: #ed6c02; font-weight: 600;">{{ job.clientStage }}</span>
               </div>
-              <div class="stat-box"><span class="stat-label">{{ (job.isHeadhunter || job.normalizedData?.isHeadhunter) ? '机构行业' : '所属行业' }}</span><span class="stat-value">{{ (job.isHeadhunter || job.normalizedData?.isHeadhunter) ? '人力资源服务' : (job.normalizedData?.companyIndustry || '-') }}</span></div>
-              <div class="stat-box" v-if="!(job.isHeadhunter || job.normalizedData?.isHeadhunter)"><span class="stat-label">公司阶段</span><span class="stat-value">{{ job.normalizedData?.companyStage || '-' }}</span></div>
-              <div class="stat-box" v-if="!(job.isHeadhunter || job.normalizedData?.isHeadhunter)"><span class="stat-label">人员规模</span><span class="stat-value">{{ job.normalizedData?.companyScale || '-' }}</span></div>
-              <div class="stat-box"><span class="stat-label">招聘人员</span><span class="stat-value">{{ job.normalizedData?.hrName || '-' }}</span></div>
-              <div class="stat-box"><span class="stat-label">招聘职位</span><span class="stat-value">{{ job.normalizedData?.hrPosition || '-' }}</span></div>
-              <div class="stat-box" v-if="job.normalizedData?.hrCompanyName || job.companyFullName || job.companyName"><span class="stat-label">{{ (job.isHeadhunter || job.normalizedData?.isHeadhunter) ? '猎头机构' : '所属公司' }}</span><span class="stat-value" :title="job.normalizedData?.hrCompanyName || job.companyFullName || job.companyName">{{ job.normalizedData?.hrCompanyName || job.companyFullName || job.companyName }}</span></div>
+              <div class="stat-box"><span class="stat-label">{{ job.isHeadhunter ? '机构行业' : '所属行业' }}</span><span class="stat-value">{{ job.isHeadhunter ? '人力资源服务' : (job.companyIndustry || job.company?.industry || '-') }}</span></div>
+              <div class="stat-box" v-if="!job.isHeadhunter"><span class="stat-label">公司阶段</span><span class="stat-value">{{ job.companyStage || job.company?.stage || '-' }}</span></div>
+              <div class="stat-box" v-if="!job.isHeadhunter"><span class="stat-label">人员规模</span><span class="stat-value">{{ job.companyScale || job.company?.scale || '-' }}</span></div>
+              <div class="stat-box"><span class="stat-label">招聘人员</span><span class="stat-value">{{ job.hrName || '-' }}</span></div>
+              <div class="stat-box"><span class="stat-label">招聘职位</span><span class="stat-value">{{ job.hrPosition || '-' }}</span></div>
+              <div class="stat-box" v-if="job.companyFullName || job.companyName"><span class="stat-label">{{ job.isHeadhunter ? '猎头机构' : '所属公司' }}</span><span class="stat-value" :title="job.companyFullName || job.companyName">{{ job.companyFullName || job.companyName }}</span></div>
             </div>
 
             <!-- 时效与生命周期画像 -->
@@ -128,20 +128,20 @@
               </div>
             </div>
 
-            <template v-if="job.normalizedData?.welfareList?.length">
+            <template v-if="Array.isArray(job.welfareList) && job.welfareList.length">
               <div class="section-title"><el-icon><Gift /></el-icon> 福利待遇</div>
               <div class="tags-container">
-                <el-tag v-for="(tag, idx) in job.normalizedData.welfareList" :key="idx" size="default" type="success" effect="light" class="welfare-tag">{{ tag }}</el-tag>
+                <el-tag v-for="(tag, idx) in job.welfareList" :key="idx" size="default" type="success" effect="light" class="welfare-tag">{{ tag }}</el-tag>
               </div>
             </template>
 
             <div class="section-title"><el-icon><FileText /></el-icon> 岗位职责与要求</div>
-            <div class="job-desc" style="white-space: pre-wrap;">{{ formatDesc(job.normalizedData?.jobDesc || job.jobDesc) }}</div>
+            <div class="job-desc" style="white-space: pre-wrap;">{{ formatDesc(job.jobDesc) }}</div>
           
-            <template v-if="job.normalizedData?.skills?.length">
+            <template v-if="Array.isArray(job.skills) && job.skills.length">
               <div class="section-title"><el-icon><Tags /></el-icon> 技能标签</div>
               <div class="tags-container">
-                <el-tag v-for="(tag, idx) in job.normalizedData.skills" :key="idx" size="default" type="primary" effect="light" class="welfare-tag">{{ tag }}</el-tag>
+                <el-tag v-for="(tag, idx) in job.skills" :key="idx" size="default" type="primary" effect="light" class="welfare-tag">{{ tag }}</el-tag>
               </div>
             </template>
 
@@ -483,7 +483,7 @@ const copyIntro = async () => {
 
 const handleToggleBlacklist = async (j) => {
   if (!j) return
-  const comp = j.normalizedData?.companyFullName || j.normalizedData?.brandName || j.companyName
+  const comp = j.companyFullName || j.companyName
   if (!comp) {
     ElMessage.warning('未获取到该职位的公司名称')
     return
@@ -713,7 +713,7 @@ const formatAiAnalysis = (text) => formatSafeAiMarkdown(text, '暂无分析结�
 
 const getJobUrl = (jobData) => {
   if (!jobData) return ''
-  return jobData.normalizedData?.jobUrl || jobData.jobUrl || jobData.url || ''
+  return jobData.jobUrl || jobData.url || ''
 }
 
 defineExpose({

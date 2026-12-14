@@ -303,25 +303,25 @@
                   </div>
                   
                   <div class="job-card-info">
-                    {{ [job.normalizedData?.city, job.normalizedData?.area].filter(Boolean).join('·') }} | {{ job.normalizedData?.experience || '不限' }} | {{ job.normalizedData?.degree || '不限' }}
+                    {{ [job.city, job.area].filter(Boolean).join('·') || job.location || '-' }} | {{ job.experience || '不限' }} | {{ job.education || '不限' }}
                   </div>
                   
-                  <div class="job-card-tags" v-if="(job.tags && job.tags.length > 0) || job.status === 'expired' || job.status === 'closed' || job.isHidden || job.isHeadhunter || job.normalizedData?.isHeadhunter">
+                  <div class="job-card-tags" v-if="(job.tags && job.tags.length > 0) || job.status === 'expired' || job.status === 'closed' || job.isHidden || job.isHeadhunter">
                     <el-tag v-if="job.status === 'expired' || job.status === 'closed'" size="small" type="danger" effect="dark" style="border: none; padding: 0 6px; height: 20px; line-height: 20px;">失效</el-tag>
                     <el-tag v-if="job.isHidden" size="small" type="info" effect="dark" style="border: none; padding: 0 6px; height: 20px; line-height: 20px;">不合适</el-tag>
-                    <el-tag v-if="job.isHeadhunter || job.normalizedData?.isHeadhunter" size="small" color="#fce4ec" style="color: #c2185b; border: 1px solid #f8bbd0; padding: 0 6px; height: 20px; line-height: 20px;">
-                      代招客户<span v-if="job.clientCompanyName || job.normalizedData?.clientCompanyName">：{{ job.clientCompanyName || job.normalizedData.clientCompanyName }}</span>
+                    <el-tag v-if="job.isHeadhunter" size="small" color="#fce4ec" style="color: #c2185b; border: 1px solid #f8bbd0; padding: 0 6px; height: 20px; line-height: 20px;">
+                      代招客户<span v-if="job.clientCompanyName">：{{ job.clientCompanyName }}</span>
                     </el-tag>
                     <span class="job-tag" v-for="(t, idx) in job.tags" :key="idx">{{ t }}</span>
                   </div>
                   
                   <div class="job-card-footer">
                     <div class="job-hr">
-                      <span v-if="job.normalizedData?.hrName">{{ job.normalizedData.hrName }}</span>
-                      <span v-if="job.normalizedData?.hrPosition">{{ job.normalizedData.hrName ? ' · ' : '' }}{{ job.normalizedData.hrPosition }}</span>
+                      <span v-if="job.hrName">{{ job.hrName }}</span>
+                      <span v-if="job.hrPosition">{{ job.hrName ? ' · ' : '' }}{{ job.hrPosition }}</span>
                     </div>
                     <div class="job-meta" style="display: flex; align-items: center; gap: 8px;">
-                      <span class="job-date">{{ formatDate(job.normalizedData?.updateDate) }}</span>
+                      <span class="job-date">{{ formatDate(job.platformUpdateTime || job.lastSeen || job.updatedAt) }}</span>
                       <el-tag size="small" :type="getPlatformType(job.platform)">{{ job.platform }}</el-tag>
                     </div>
                   </div>

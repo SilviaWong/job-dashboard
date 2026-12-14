@@ -94,7 +94,7 @@ export function analyzeCompany(company: any, targetPlatform: string = 'all'): Co
     }
     const stat = platformMap.get(plat)!
     stat.total++
-    const isHh = !!(job.isHeadhunter || job.normalizedData?.isHeadhunter)
+    const isHh = !!job.isHeadhunter
     if (isHh) stat.headhunter++
     else stat.direct++
   }
@@ -149,18 +149,18 @@ export function analyzeCompany(company: any, targetPlatform: string = 'all'): Co
 
   for (const job of jobs) {
     // 猎头/代招标记
-    const isHh = !!(job.isHeadhunter || job.normalizedData?.isHeadhunter)
+    const isHh = !!job.isHeadhunter
     if (isHh) {
       headhunterJobs++
-      const client = (job.clientCompanyName || job.normalizedData?.clientCompanyName || '').trim()
+      const client = (job.clientCompanyName || '').trim()
       if (client) {
         clientMap.set(client, (clientMap.get(client) || 0) + 1)
       }
-      const clientInd = (job.clientIndustry || job.normalizedData?.clientIndustry || '').trim()
+      const clientInd = (job.clientIndustry || '').trim()
       if (clientInd) {
         clientIndustryMap.set(clientInd, (clientIndustryMap.get(clientInd) || 0) + 1)
       }
-      const clientSc = (job.clientScale || job.normalizedData?.clientScale || '').trim()
+      const clientSc = (job.clientScale || '').trim()
       if (clientSc) {
         clientScaleMap.set(clientSc, (clientScaleMap.get(clientSc) || 0) + 1)
       }
@@ -205,15 +205,20 @@ export function analyzeCompany(company: any, targetPlatform: string = 'all'): Co
       titleMap.set(title, (titleMap.get(title) || 0) + 1)
     }
 
-    // 技能标签
+    // 技能标签（直接读扁平数据库数组字段）
     let tags: string[] = []
     if (Array.isArray(job.tags)) {
-      tags = job.tags
+      tags = [...job.tags]
     } else if (typeof job.tags === 'string') {
       try { tags = JSON.parse(job.tags) } catch (e) { }
     }
-    if (Array.isArray(job.normalizedData?.skills)) {
-      tags = [...tags, ...job.normalizedData.skills]
+    if (Array.isArray(job.skills)) {
+      tags = [...tags, ...job.skills]
+    } else if (typeof job.skills === 'string') {
+      try {
+        const parsed = JSON.parse(job.skills)
+        if (Array.isArray(parsed)) tags = [...tags, ...parsed]
+      } catch (e) { }
     }
     const uniqueTags = new Set(tags.filter(t => t && typeof t === 'string' && t.trim() && !['学历不符', '经验不符'].includes(t.trim())))
     for (const t of uniqueTags) {
@@ -221,11 +226,11 @@ export function analyzeCompany(company: any, targetPlatform: string = 'all'): Co
     }
 
     // 经验
-    const exp = job.normalizedData?.experience || '不限'
+    const exp = job.experience || '不限'
     expMap.set(exp, (expMap.get(exp) || 0) + 1)
 
     // 城市
-    const city = job.normalizedData?.city || job.location?.split(/[\s·-]/)[0] || '未知'
+    const city = job.city || job.location?.split(/[\s·-]/)[0] || '未知'
     cityMap.set(city, (cityMap.get(city) || 0) + 1)
   }
 
@@ -274,7 +279,7 @@ export function analyzeCompany(company: any, targetPlatform: string = 'all'): Co
     .sort((a, b) => b.value - a.value)
 
   // 判定是否是代招/猎头机构（数据源中有代招岗位或企业自身标记）
-  const isAgency = !!(company?.isAgency || headhunterJobs > 0 || (allJobs.some((j: any) => j.isHeadhunter || j.normalizedData?.isHeadhunter)))
+  const isAgency = !!(company?.isAgency || headhunterJobs > 0 || allJobs.some((j: any) => j.isHeadhunter))
 
   return {
     companyName: company?.companyFullName || company?.companyName || '未知企业',

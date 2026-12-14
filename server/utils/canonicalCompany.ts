@@ -190,6 +190,14 @@ export interface CanonicalResolveInput {
   companyType?: string | null
   logo?: string | null
   welfareList?: string | null
+  address?: string | null
+  legalPerson?: string | null
+  registeredCapital?: string | null
+  establishmentDate?: string | null
+  businessStatus?: string | null
+  description?: string | null
+  workTime?: string | null
+  activeJobsCount?: number | null
   allowCreate?: boolean
   onMerge?: (fromId: string, toId: string) => void
 }
@@ -317,7 +325,15 @@ export async function resolveOrCreateCanonicalCompany(
           stage: input.stage || null,
           companyType: input.companyType || null,
           logo: input.logo || null,
-          welfareList: input.welfareList || null
+          welfareList: input.welfareList || null,
+          address: input.address || null,
+          legalPerson: input.legalPerson || null,
+          registeredCapital: input.registeredCapital || null,
+          establishmentDate: input.establishmentDate || null,
+          businessStatus: input.businessStatus || null,
+          description: input.description || null,
+          workTime: input.workTime || null,
+          activeJobsCount: typeof input.activeJobsCount === 'number' ? input.activeJobsCount : null
         }
       })
     } catch (err: any) {
@@ -347,47 +363,73 @@ export async function resolveOrCreateCanonicalCompany(
   return target
 }
 
+export interface CanonicalGoldenResult {
+  updateData: Record<string, any>
+  bestCreditCode: string | null
+  bestFullName: string
+  bestBrandName: string
+}
+
 /**
- * 基于已挂载的全部源记录 + 职位代招占比，重新计算并落盘 CanonicalCompany 的黄金档案
- * 严格遵循：
- * 1. 工商客观字段（全称/信用代码/企业性质）：主页工商快照 > 猎聘/智联/51job > Boss，且防降级
- * 2. 动态经营字段（融资阶段/规模）：融资按阶段推进序优先；规模按主页快照 > 最新更新时间 > 平台权重
- * 3. 标签并集字段（福利/行业集合）：多平台去重并集；主行业按 猎聘/Boss > 51job/智联
- * 4. 猎头三态判定：代招占比 >= 80% -> agency；20% < 占比 < 80% -> mixed；<= 20% -> employer
- * 5. 人工锁定保护：lockedFields / isLocked 中的字段绝不覆盖
+ * 纯内存计算 CanonicalCompany 黄金档案字段（供单条 recomputeCanonicalProfile 与批量 reparse 复用，零数据库 I/O）
  */
-export async function recomputeCanonicalProfile(
-  prisma: PrismaClient,
-  canonicalId: string
-) {
-  const canonical = await prisma.canonicalCompany.findUnique({
-    where: { id: canonicalId },
-    include: {
-      sourceRecords: true
-    }
-  })
-  if (!canonical) return null
-
-  const sources = canonical.sourceRecords || []
-
-  // 查询关联的有效职位代招/直招数量
-  const [directJobsCount, headhunterJobsCount] = await Promise.all([
-    prisma.job.count({
-      where: {
-        canonicalId,
-        status: { not: 'deleted' },
-        OR: [{ isHeadhunter: false }, { isHeadhunter: null }]
-      }
-    }),
-    prisma.job.count({
-      where: {
-        canonicalId,
-        status: { not: 'deleted' },
-        isHeadhunter: true
-      }
-    })
-  ])
-
+export function computeCanonicalGoldenUpdate(
+  canonical: {
+    id: string
+    canonicalName: string
+    companyFullName?: string | null
+    brandName?: string | null
+    creditCode?: string | null
+    entityType?: string | null
+    isVerified?: boolean | null
+    isLocked?: boolean | null
+    lockedFields?: string | null
+    industry?: string | null
+    industries?: string | null
+    scale?: string | null
+    stage?: string | null
+    companyType?: string | null
+    logo?: string | null
+    welfareList?: string | null
+    address?: string | null
+    legalPerson?: string | null
+    registeredCapital?: string | null
+    establishmentDate?: string | null
+    businessStatus?: string | null
+    description?: string | null
+    workTime?: string | null
+    activeJobsCount?: number | null
+  },
+  sources: Array<{
+    id: string
+    companyName: string
+    companyFullName?: string | null
+    sourcePlatform: string
+    isAgency?: boolean | null
+    industry?: string | null
+    scale?: string | null
+    stage?: string | null
+    companyType?: string | null
+    creditCode?: string | null
+    logo?: string | null
+    welfareList?: string | null
+    address?: string | null
+    legalPerson?: string | null
+    registeredCapital?: string | null
+    establishmentDate?: string | null
+    businessStatus?: string | null
+    description?: string | null
+    workTime?: string | null
+    activeJobsCount?: number | null
+    rawData?: string | null
+    rawData2?: string | null
+    rawData3?: string | null
+    updatedAt?: Date | string | null
+  }>,
+  jobCounts: { directJobsCount: number; headhunterJobsCount: number },
+  richnessBySourceId?: Map<string, number>
+): CanonicalGoldenResult {
+  const { directJobsCount, headhunterJobsCount } = jobCounts
   const totalTypedJobs = directJobsCount + headhunterJobsCount
   const anyManualAgencySource = sources.some(s => s.isAgency)
 
@@ -415,7 +457,9 @@ export async function recomputeCanonicalProfile(
 
   // 为每条源记录附加排序评分上下文
   const enrichedSources = sources.map(s => {
-    const richness = getSourceRichnessLevel(s)
+    const richness = richnessBySourceId?.has(s.id)
+      ? richnessBySourceId.get(s.id)!
+      : getSourceRichnessLevel(s)
     const validCode = normalizeCreditCode(s.creditCode)
     const cleanFull = cleanCompanyName(s.companyFullName || '')
     const cleanName = cleanCompanyName(s.companyName || '')
@@ -463,7 +507,6 @@ export async function recomputeCanonicalProfile(
     if (computedEntityType === 'agency') {
       bestBrandName = ''
     } else {
-      // 优先选择 Boss直聘/猎聘 的简短品牌名（不同于法定全称）
       const brandCandidates = [...enrichedSources]
         .sort((a, b) => b.dynamicWeight - a.dynamicWeight || b.updatedTs - a.updatedTs)
         .map(s => s.cleanName)
@@ -523,7 +566,6 @@ export async function recomputeCanonicalProfile(
           return b.updatedTs - a.updatedTs
         })
         const topRanked = ranked[0]
-        // 如果最高融资阶段仅是“未融资”，而主页快照明确标记为“不需要融资”，优先取“不需要融资”
         if (topRanked.rank === 10 && nonRanked.length > 0) {
           bestStage = nonRanked[0].stage
         } else {
@@ -571,6 +613,69 @@ export async function recomputeCanonicalProfile(
     if (foundLogo) bestLogo = foundLogo
   }
 
+  // 4. 工商详情、简介与作息字段：优先采纳高权重工商源 / 最完整文本
+  let bestLegalPerson = canonical.legalPerson
+  if (!isFieldLocked(canonical, 'legalPerson')) {
+    const found = registrySorted.find(s => s.legalPerson && s.legalPerson.trim())?.legalPerson?.trim() || null
+    if (found) bestLegalPerson = found
+  }
+
+  let bestRegisteredCapital = canonical.registeredCapital
+  if (!isFieldLocked(canonical, 'registeredCapital')) {
+    const found = registrySorted.find(s => s.registeredCapital && s.registeredCapital.trim())?.registeredCapital?.trim() || null
+    if (found) bestRegisteredCapital = found
+  }
+
+  let bestEstablishmentDate = canonical.establishmentDate
+  if (!isFieldLocked(canonical, 'establishmentDate')) {
+    const found = registrySorted.find(s => s.establishmentDate && s.establishmentDate.trim())?.establishmentDate?.trim() || null
+    if (found) bestEstablishmentDate = found
+  }
+
+  let bestBusinessStatus = canonical.businessStatus
+  if (!isFieldLocked(canonical, 'businessStatus')) {
+    const found = registrySorted.find(s => s.businessStatus && s.businessStatus.trim())?.businessStatus?.trim() || null
+    if (found) bestBusinessStatus = found
+  }
+
+  let bestAddress = canonical.address
+  if (!isFieldLocked(canonical, 'address')) {
+    const addrCandidates = registrySorted
+      .map(s => (s.address || '').trim())
+      .filter(Boolean)
+    if (addrCandidates.length > 0) {
+      addrCandidates.sort((a, b) => b.length - a.length)
+      bestAddress = addrCandidates[0]
+    }
+  }
+
+  let bestDescription = canonical.description
+  if (!isFieldLocked(canonical, 'description')) {
+    const descCandidates = enrichedSources
+      .map(s => (s.description || '').trim())
+      .filter(Boolean)
+    if (descCandidates.length > 0) {
+      descCandidates.sort((a, b) => b.length - a.length)
+      bestDescription = descCandidates[0]
+    }
+  }
+
+  let bestWorkTime = canonical.workTime
+  if (!isFieldLocked(canonical, 'workTime')) {
+    const found = dynamicSorted.find(s => s.workTime && s.workTime.trim())?.workTime?.trim() || null
+    if (found) bestWorkTime = found
+  }
+
+  let bestActiveJobsCount = canonical.activeJobsCount
+  if (!isFieldLocked(canonical, 'activeJobsCount')) {
+    const counts = enrichedSources
+      .map(s => s.activeJobsCount)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+    if (counts.length > 0) {
+      bestActiveJobsCount = Math.max(...counts)
+    }
+  }
+
   const isVerified = Boolean(
     canonical.isVerified ||
     canonical.isLocked ||
@@ -591,10 +696,73 @@ export async function recomputeCanonicalProfile(
     companyType: bestCompanyType || null,
     logo: bestLogo || null,
     welfareList: welfareSet.size > 0 ? JSON.stringify(Array.from(welfareSet)) : null,
+    address: bestAddress || null,
+    legalPerson: bestLegalPerson || null,
+    registeredCapital: bestRegisteredCapital || null,
+    establishmentDate: bestEstablishmentDate || null,
+    businessStatus: bestBusinessStatus || null,
+    description: bestDescription || null,
+    workTime: bestWorkTime || null,
+    activeJobsCount: typeof bestActiveJobsCount === 'number' ? bestActiveJobsCount : null,
     updatedAt: new Date()
   }
 
-  // 安全更新 creditCode（如果另一个主档已占用该信用代码则先尝试合并或跳过冲突字段）
+  return {
+    updateData,
+    bestCreditCode,
+    bestFullName,
+    bestBrandName
+  }
+}
+
+/**
+ * 基于已挂载的全部源记录 + 职位代招占比，重新计算并落盘 CanonicalCompany 的黄金档案
+ * 严格遵循：
+ * 1. 工商客观字段（全称/信用代码/企业性质）：主页工商快照 > 猎聘/智联/51job > Boss，且防降级
+ * 2. 动态经营字段（融资阶段/规模）：融资按阶段推进序优先；规模按主页快照 > 最新更新时间 > 平台权重
+ * 3. 标签并集字段（福利/行业集合）：多平台去重并集；主行业按 猎聘/Boss > 51job/智联
+ * 4. 猎头三态判定：代招占比 >= 80% -> agency；20% < 占比 < 80% -> mixed；<= 20% -> employer
+ * 5. 人工锁定保护：lockedFields / isLocked 中的字段绝不覆盖
+ */
+export async function recomputeCanonicalProfile(
+  prisma: PrismaClient,
+  canonicalId: string
+) {
+  const canonical = await prisma.canonicalCompany.findUnique({
+    where: { id: canonicalId },
+    include: {
+      sourceRecords: true
+    }
+  })
+  if (!canonical) return null
+
+  const sources = canonical.sourceRecords || []
+
+  // 查询关联的有效职位代招/直招数量
+  const [directJobsCount, headhunterJobsCount] = await Promise.all([
+    prisma.job.count({
+      where: {
+        canonicalId,
+        status: { not: 'deleted' },
+        OR: [{ isHeadhunter: false }, { isHeadhunter: null }]
+      }
+    }),
+    prisma.job.count({
+      where: {
+        canonicalId,
+        status: { not: 'deleted' },
+        isHeadhunter: true
+      }
+    })
+  ])
+
+  const { updateData, bestCreditCode, bestFullName, bestBrandName } = computeCanonicalGoldenUpdate(
+    canonical,
+    sources,
+    { directJobsCount, headhunterJobsCount }
+  )
+
+  // 安全更新 creditCode（如果另一个主档已占用该信用代码则跳过冲突字段）
   if (bestCreditCode && bestCreditCode !== canonical.creditCode) {
     const conflict = await prisma.canonicalCompany.findUnique({
       where: { creditCode: bestCreditCode },
@@ -638,6 +806,14 @@ export async function syncSourceCompanyToCanonical(
     companyType?: string | null
     logo?: string | null
     welfareList?: string | null
+    address?: string | null
+    legalPerson?: string | null
+    registeredCapital?: string | null
+    establishmentDate?: string | null
+    businessStatus?: string | null
+    description?: string | null
+    workTime?: string | null
+    activeJobsCount?: number | null
     sourcePlatform?: string | null
     companyId?: string | null
     canonicalId?: string | null
@@ -659,7 +835,15 @@ export async function syncSourceCompanyToCanonical(
     stage: company.stage,
     companyType: company.companyType,
     logo: company.logo,
-    welfareList: company.welfareList
+    welfareList: company.welfareList,
+    address: company.address,
+    legalPerson: company.legalPerson,
+    registeredCapital: company.registeredCapital,
+    establishmentDate: company.establishmentDate,
+    businessStatus: company.businessStatus,
+    description: company.description,
+    workTime: company.workTime,
+    activeJobsCount: company.activeJobsCount
   })
 
   if (!resolved) return null

@@ -4,9 +4,10 @@ import { processLiepinCompany } from './liepin'
 import { processZhilianCompany } from './zhilian'
 import { process51JobCompany } from './51job'
 import { processDefaultCompany } from './default'
+import { standardizePlatform } from '../parsers'
 
 export function getCompanyProcessor(platform: string): CompanyProcessor {
-  switch (platform) {
+  switch (standardizePlatform(platform)) {
     case 'Boss直聘':
       return processBossCompany
     case '猎聘':
