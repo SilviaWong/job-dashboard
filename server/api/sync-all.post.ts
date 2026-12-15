@@ -412,7 +412,8 @@ export default defineEventHandler(async (event) => {
           }
         }
 
-        const { structuredJobData, payloadData } = extractStructuredAndPayload(parsedRaw || job, job.platform, job.rawData)
+        const { rawData: rawJsonStr, ...jobDbFields } = job
+        const { structuredJobData, payloadData } = extractStructuredAndPayload(parsedRaw || job, job.platform, rawJsonStr)
 
         const savedJob = await prisma.job.upsert({
           where: { 
@@ -427,7 +428,6 @@ export default defineEventHandler(async (event) => {
             salary: job.salary,
             location: job.location,
             platform: job.platform,
-            rawData: job.rawData,
             updatedAt: job.updatedAt,
             lastSeen: job.updatedAt,
             descHash: descHash,
@@ -437,7 +437,7 @@ export default defineEventHandler(async (event) => {
             ...structuredJobData
           },
           create: {
-            ...job,
+            ...jobDbFields,
             ...structuredJobData
           }
         })

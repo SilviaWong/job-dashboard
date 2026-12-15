@@ -23,8 +23,6 @@ model Job {
   education       String?
   platform        String
   status          String   @default("normal")
-  rawData         String
-  rawData2        String?
   dataSource      String   @default("unknown")
   
   // 与职位强绑定的状态

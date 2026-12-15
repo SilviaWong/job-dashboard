@@ -196,7 +196,7 @@ export const tools: AgentTool[] = [
       const job = await prisma.job.findFirst({
         where: { jobId: params.jobId },
         include: {
-          detailPayload: true,
+          detailPayload: { select: { jobDesc: true, jobUrl: true } },
           interviews: true,
           statusLogs: { orderBy: { createdAt: 'desc' }, take: 5 }
         }
@@ -260,7 +260,7 @@ export const tools: AgentTool[] = [
       const { prisma } = context
       const job = await prisma.job.findFirst({
         where: { jobId: params.jobId },
-        include: { detailPayload: true }
+        include: { detailPayload: { select: { jobDesc: true, jobUrl: true } } }
       })
 
       if (!job) return { error: `职位 ${params.jobId} 不存在` }
@@ -347,7 +347,7 @@ ${candidateResume}
       const { prisma } = context
       const job = await prisma.job.findFirst({
         where: { jobId: params.jobId },
-        include: { detailPayload: true }
+        include: { detailPayload: { select: { jobDesc: true, jobUrl: true } } }
       })
       if (!job) return { error: `职位 ${params.jobId} 不存在` }
 
