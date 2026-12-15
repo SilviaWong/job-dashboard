@@ -98,8 +98,7 @@ export default defineEventHandler(async (event) => {
             platform: true,
             location: true,
             applyStatus: true,
-            status: true,
-            rawData: false
+            status: true
           }
         }
       }

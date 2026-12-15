@@ -140,9 +140,18 @@ export function extractStructuredAndPayload(
     platformUpdateTime: normalized.updateDate || null
   }
 
-  const payloadData = {
+  const useRawData2 = jobRaw.dataSource === 'zhilian_scraped_data_v1'
+  const rawJson = stringifiedRawData || JSON.stringify(jobRaw)
+  const rawJson2 = typeof jobRaw.rawData2 === 'string'
+    ? jobRaw.rawData2
+    : (jobRaw.rawData2 ? JSON.stringify(jobRaw.rawData2) : null)
+
+  const payloadData: ExtractedJobFields['payloadData'] = {
     jobDesc: validDesc ? normalized.jobDesc : null,
-    jobUrl: normalized.jobUrl || null
+    jobUrl: normalized.jobUrl || null,
+    ...(useRawData2
+      ? { rawData: '{}', rawData2: rawJson }
+      : { rawData: rawJson, ...(rawJson2 ? { rawData2: rawJson2 } : {}) })
   }
 
   return {
@@ -153,7 +162,7 @@ export function extractStructuredAndPayload(
 }
 
 /**
- * 同步写入职位详情文本与链接附表 JobDetailPayload（避免重复存储大体积 rawData/rawData2）
+ * 同步写入职位详情文本、链接与列表原始 JSON 附表 JobDetailPayload（保持 Job 主表轻量）
  */
 export async function syncJobDetailPayload(
   prisma: any,
@@ -173,11 +182,15 @@ export async function syncJobDetailPayload(
       create: {
         jobRecordId,
         jobDesc: payloadData.jobDesc || null,
-        jobUrl: payloadData.jobUrl || null
+        jobUrl: payloadData.jobUrl || null,
+        rawData: payloadData.rawData || null,
+        rawData2: payloadData.rawData2 || null
       },
       update: {
         ...(payloadData.jobDesc ? { jobDesc: payloadData.jobDesc } : {}),
-        ...(payloadData.jobUrl ? { jobUrl: payloadData.jobUrl } : {})
+        ...(payloadData.jobUrl ? { jobUrl: payloadData.jobUrl } : {}),
+        ...(payloadData.rawData ? { rawData: payloadData.rawData } : {}),
+        ...(payloadData.rawData2 ? { rawData2: payloadData.rawData2 } : {})
       }
     })
   } catch (error) {

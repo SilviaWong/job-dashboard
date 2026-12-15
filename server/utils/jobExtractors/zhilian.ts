@@ -223,12 +223,10 @@ export const processZhilianJob: JobProcessor = async (job, platform, prisma) => 
 
   const useRawData2 = job.dataSource === 'zhilian_scraped_data_v1'
   if (useRawData2) {
-    updateData.rawData2 = stringifiedData
-    createData.rawData2 = stringifiedData
-    createData.rawData = '{}'
+    payloadData.rawData2 = stringifiedData
+    payloadData.rawData = '{}'
   } else {
-    updateData.rawData = stringifiedData
-    createData.rawData = stringifiedData
+    payloadData.rawData = stringifiedData
   }
 
   let isChanged = false

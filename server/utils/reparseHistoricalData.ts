@@ -197,12 +197,13 @@ export async function reparseHistoricalData(
           clientCompanyName: true,
           platformPublishTime: true,
           platformUpdateTime: true,
-          rawData: true,
           detailPayload: {
             select: {
               id: true,
               jobDesc: true,
-              jobUrl: true
+              jobUrl: true,
+              rawData: true,
+              rawData2: true
             }
           }
         }
@@ -234,7 +235,10 @@ export async function reparseHistoricalData(
       for (const job of jobsBatch) {
         stats.jobsScanned++
         const stdPlatform = standardizePlatform(job.platform)
-        const parsedRaw = safeJsonParse(job.rawData)
+        const rawCandidate = (job.detailPayload?.rawData && job.detailPayload.rawData !== '{}')
+          ? job.detailPayload.rawData
+          : (job.detailPayload?.rawData2 || job.detailPayload?.rawData || null)
+        const parsedRaw = safeJsonParse(rawCandidate)
         const detailRec = detailMap.get(`${stdPlatform}::${job.jobId}`)
         const parsedDetail = detailRec ? safeJsonParse(detailRec.rawData) : null
 

@@ -64,7 +64,6 @@ export const processDefaultJob: JobProcessor = async (job, platform, prisma) => 
     descHash: descHash,
     hrActiveStatus: hr.hrActiveStatus || null,
     hrActiveLevel: hr.hrActiveLevel,
-    rawData: stringifiedData,
     ...structuredJobData
   }
 
@@ -85,7 +84,6 @@ export const processDefaultJob: JobProcessor = async (job, platform, prisma) => 
     descHash: descHash,
     hrActiveStatus: hr.hrActiveStatus || null,
     hrActiveLevel: hr.hrActiveLevel,
-    rawData: stringifiedData,
     ...structuredJobData
   }
 
