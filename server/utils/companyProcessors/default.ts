@@ -1,15 +1,16 @@
-import { type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { type CompanyProcessor, buildCompanyProfileUpdate, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
 import { syncSourceCompanyToCanonical } from '../canonicalCompany'
+import { extractPlatformCompanyProfile, standardizePlatform } from '../parsers'
 
 export const processDefaultCompany: CompanyProcessor = async (company, platform, prisma) => {
   let cName = company.companyName || company['公司名称'] || ''
   const cFullName = company.companyFullName || company['公司全称'] || cName
   const companyId = company.companyId || company['公司ID'] || ''
   const rawData = company.rawData || company
-  const meta = extractCompanyMetadata(rawData || company)
+  const standardizedPlatform = standardizePlatform(platform)
+  const meta = extractPlatformCompanyProfile(standardizedPlatform, null, rawData || company, null)
 
   cName = String(cName).trim()
-  const standardizedPlatform = platform === 'boss' ? 'Boss直聘' : platform
   const finalCompanyName = cFullName || cName
 
   if (!finalCompanyName && !companyId) {
@@ -41,13 +42,7 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
       rawData2: stringifiedData,
       companyId: validCompanyId || existingCompany.companyId,
       companyFullName: validFullName || existingCompany.companyFullName,
-      ...(meta.industry ? { industry: meta.industry } : {}),
-      ...(meta.scale ? { scale: meta.scale } : {}),
-      ...(meta.stage ? { stage: meta.stage } : {}),
-      ...(meta.companyType ? { companyType: meta.companyType } : {}),
-      ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-      ...(meta.logo ? { logo: meta.logo } : {}),
-      ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+      ...buildCompanyProfileUpdate(meta, existingCompany, false)
     })
   } else if (finalCompanyName) {
     try {
@@ -58,13 +53,7 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
           sourcePlatform: standardizedPlatform,
           companyId: validCompanyId,
           rawData2: stringifiedData,
-          industry: meta.industry,
-          scale: meta.scale,
-          stage: meta.stage,
-          companyType: meta.companyType,
-          creditCode: meta.creditCode,
-          logo: meta.logo,
-          welfareList: meta.welfareList
+          ...buildCompanyProfileUpdate(meta, null, false)
         }
       })
       savedCompanyId = created.id
@@ -83,13 +72,7 @@ export const processDefaultCompany: CompanyProcessor = async (company, platform,
             rawData2: stringifiedData,
             companyId: validCompanyId || newlyCreated.companyId,
             companyFullName: validFullName || newlyCreated.companyFullName,
-            ...(meta.industry ? { industry: meta.industry } : {}),
-            ...(meta.scale ? { scale: meta.scale } : {}),
-            ...(meta.stage ? { stage: meta.stage } : {}),
-            ...(meta.companyType ? { companyType: meta.companyType } : {}),
-            ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-            ...(meta.logo ? { logo: meta.logo } : {}),
-            ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+            ...buildCompanyProfileUpdate(meta, newlyCreated, false)
           })
         }
       } else {

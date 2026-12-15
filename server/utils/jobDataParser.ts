@@ -64,10 +64,33 @@ export function parseSalaryRange(salaryStr?: string | null): ParsedSalary {
     }
   }
 
+  // 2.5 混合单位 千-万 解析 (51job 高频格式，如: 8千-1.2万, 8.5千-1.5万·13薪)
+  if (min === 0 && max === 0) {
+    const qToWMatch = str.match(/(\d+(?:\.\d+)?)\s*千\s*[-~至]\s*(\d+(?:\.\d+)?)\s*万/)
+    if (qToWMatch) {
+      min = Number(parseFloat(qToWMatch[1]).toFixed(2))
+      max = Number((parseFloat(qToWMatch[2]) * 10).toFixed(2))
+    }
+  }
+
+  // 2.6 纯 千 单位解析 (51job 高频格式，如: 7-9千, 3-4.5千, 8千-9千, 8千)
+  if (min === 0 && max === 0) {
+    const qRangeMatch = str.match(/(\d+(?:\.\d+)?)\s*千?\s*[-~至]\s*(\d+(?:\.\d+)?)\s*千/)
+    if (qRangeMatch) {
+      min = Number(parseFloat(qRangeMatch[1]).toFixed(2))
+      max = Number(parseFloat(qRangeMatch[2]).toFixed(2))
+    } else {
+      const singleQMatch = str.match(/^(\d+(?:\.\d+)?)\s*千/)
+      if (singleQMatch) {
+        min = max = Number(parseFloat(singleQMatch[1]).toFixed(2))
+      }
+    }
+  }
+
   // 3. 万 单位解析 (如: 1.5-2.5万, 20-30万/年)
   if (min === 0 && max === 0) {
     const isAnnual = str.includes('/年') || str.includes('年薪') || str.includes('万/年')
-    const wRangeMatch = str.match(/(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s*万/)
+    const wRangeMatch = str.match(/(\d+(?:\.\d+)?)\s*万?\s*[-~至]\s*(\d+(?:\.\d+)?)\s*万/)
     if (wRangeMatch) {
       const rawMin = parseFloat(wRangeMatch[1])
       const rawMax = parseFloat(wRangeMatch[2])
@@ -109,7 +132,7 @@ export function parseSalaryRange(salaryStr?: string | null): ParsedSalary {
     }
   }
 
-  // 5. 元/月 单位解析 (如: 6000-8000元/月, 8000元)
+  // 5. 元/月 单位解析 (如: 6000-8000元/月, 8000元, 以及智联 salaryReal 纯数字 "13001-23000")
   if (min === 0 && max === 0) {
     const mRangeMatch = str.match(/(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s*(?:元(?:\/月)?|元)/)
     if (mRangeMatch) {
@@ -119,6 +142,12 @@ export function parseSalaryRange(salaryStr?: string | null): ParsedSalary {
       const singleMMatch = str.match(/(\d+(?:\.\d+)?)\s*元(?:\/月)?/)
       if (singleMMatch) {
         min = max = Number((parseFloat(singleMMatch[1]) / 1000).toFixed(2))
+      } else {
+        const bareNumRange = str.match(/^(\d{4,6})-(\d{4,6})$/)
+        if (bareNumRange) {
+          min = Number((parseFloat(bareNumRange[1]) / 1000).toFixed(2))
+          max = Number((parseFloat(bareNumRange[2]) / 1000).toFixed(2))
+        }
       }
     }
   }

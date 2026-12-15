@@ -1,9 +1,10 @@
 import type { JobProcessor } from './types'
-import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
+import { cleanCompanyName, buildCompanyProfileUpdate, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
 import { syncJobCanonicalAfterSave } from '../canonicalCompany'
+import { extractLiepinCompanyFromJobRaw } from '../parsers'
 
 // 解析 猎聘 的职位数据
 export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
@@ -28,8 +29,6 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
   const compLink = compInfo.link || jobDetailJson.hiringOrganization?.sameAs || ''
   const match = compLink.match(/\/company\/(\d+)/)
   const extractedCompanyId = match ? match[1] : ''
-
-  // const useRawData2 = job.dataSource === 'liepin_search_data'
 
   // 猎聘网的数据取值：如果是猎头/代招的职位，提取招聘人员所属公司作为公司名称数据
   if (Array.isArray(rawRecruiterInfo) && rawRecruiterInfo.length > 0) {
@@ -66,11 +65,13 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
   if (isHeadhunterJob) {
     companyName = compInfo.fullCompanyName || hrCoName || ''
     companyFullName = compInfo.fullCompanyName || hrCoName || ''
+    // 猎头代招岗绝不复用 compInfo.compId（该 ID 属于匿名甲方客户，绑定到猎头机构会导致跨企业串号）
+    companyId = ''
   } else {
     companyName = compInfo.compName || ''
     companyFullName = compInfo.fullCompanyName || ''
+    companyId = compInfo.compId || extractedCompanyId || ''
   }
-  companyId = compInfo.compId || extractedCompanyId || ''
 
   // 对公司名称和公司全称进行中文括号转英文括号，以及去除空格的处理
   const cleanName = cleanCompanyName(companyName)
@@ -203,11 +204,11 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
     }
   }
 
-  // 再保存公司数据（代招公司元数据隔离保护防火墙）
-  const meta = extractCompanyMetadata(job, compInfo)
+  // 再保存公司数据（代招公司元数据隔离保护防火墙 + 提取 supplementalDomData 工商/简介）
+  const meta = extractLiepinCompanyFromJobRaw(job)
   const companyRawData = {
     ...compInfo,
-    companyId: companyId || compInfo.compId,
+    companyId: isHeadhunterJob ? '' : (companyId || compInfo.compId),
     companyName: cleanName || compInfo.compName,
     companyFullName: finalFullName,
     companyIndustry: isHeadhunterJob ? '人力资源服务' : (meta.industry || compInfo.compIndustry || ''),
@@ -219,7 +220,7 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
   if (cleanName || companyId) {
     let existingCompany = resolvedCompany
 
-    // 第一步：如果之前未查到，尝试通过公司 ID 查找（最准确）
+    // 第一步：如果之前未查到，尝试通过公司 ID 查找（最准确，猎头岗 companyId 已置空不会串号）
     if (!existingCompany && companyId) {
       existingCompany = await prisma.company.findFirst({
         where: { companyId: String(companyId), sourcePlatform: '猎聘' }
@@ -240,16 +241,12 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
           needUpdate.industry = '人力资源服务'
         }
       } else if (!existingCompany.isAgency) {
-        // 场景 A：仅企业直招公司允许补齐所属行业与规模
+        // 场景 A：仅企业直招公司允许补齐所属行业、规模、简介与工商字段
         if ((!existingCompany.companyFullName || (!isCorporateName(existingCompany.companyFullName) && isCorporateName(finalFullName))) && finalFullName) {
           needUpdate.companyFullName = finalFullName
         }
         if (!existingCompany.companyId && companyId) needUpdate.companyId = String(companyId)
-        if (!existingCompany.industry && meta.industry) needUpdate.industry = meta.industry
-        if (!existingCompany.scale && meta.scale) needUpdate.scale = meta.scale
-        if (!existingCompany.stage && meta.stage) needUpdate.stage = meta.stage
-        if (!existingCompany.companyType && meta.companyType) needUpdate.companyType = meta.companyType
-        if (!existingCompany.welfareList && meta.welfareList) needUpdate.welfareList = meta.welfareList
+        Object.assign(needUpdate, buildCompanyProfileUpdate(meta, existingCompany, true))
       }
       if (!existingCompany.rawData) needUpdate.rawData = JSON.stringify(companyRawData)
 
@@ -267,11 +264,9 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
             sourcePlatform: '猎聘',
             companyId: companyId ? String(companyId) : undefined,
             isAgency: isHeadhunterJob,
-            industry: isHeadhunterJob ? '人力资源服务' : (meta.industry || undefined),
-            scale: isHeadhunterJob ? undefined : (meta.scale || undefined),
-            stage: isHeadhunterJob ? undefined : (meta.stage || undefined),
-            companyType: isHeadhunterJob ? undefined : (meta.companyType || undefined),
-            welfareList: isHeadhunterJob ? undefined : (meta.welfareList || undefined),
+            ...(isHeadhunterJob
+              ? { industry: '人力资源服务' }
+              : buildCompanyProfileUpdate(meta, null, false)),
             rawData: JSON.stringify(companyRawData)
           }
         })
@@ -295,8 +290,7 @@ export const processLiepinJob: JobProcessor = async (job, platform, prisma) => {
                 needUpdate.companyFullName = finalFullName
               }
               if (!newlyInserted.companyId && companyId) needUpdate.companyId = String(companyId)
-              if (!newlyInserted.industry && meta.industry) needUpdate.industry = meta.industry
-              if (!newlyInserted.scale && meta.scale) needUpdate.scale = meta.scale
+              Object.assign(needUpdate, buildCompanyProfileUpdate(meta, newlyInserted, true))
             }
             if (Object.keys(needUpdate).length > 0) {
               needUpdate.updatedAt = updatedAt

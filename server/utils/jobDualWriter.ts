@@ -1,5 +1,12 @@
 import { normalizeJobData, type NormalizedJobData } from './jobNormalizer'
 import { parseSalaryRange, parseExperienceYears, resolveStandardCity, safeStringifyArray } from './jobDataParser'
+import {
+  detectSourceHeadhunter,
+  extractTagArray,
+  filter51JobSkillTags,
+  isValidJobDesc,
+  standardizePlatform
+} from './parsers'
 
 export interface ExtractedJobFields {
   structuredJobData: {
@@ -21,6 +28,9 @@ export interface ExtractedJobFields {
     hrName?: string | null
     hrPosition?: string | null
     isHeadhunter?: boolean
+    isSourceHeadhunter?: boolean
+    hasDetail?: boolean
+    detailFetchedAt?: Date | null
     clientCompanyName?: string | null
     clientIndustry?: string | null
     clientScale?: string | null
@@ -52,13 +62,8 @@ export function extractStructuredAndPayload(
     } catch (e) { }
   }
 
-  // 确保附带 platform 属性以正确命中具体平台的 Normalizer 适配器
-  let standardPlatform = platform || jobRaw.platform || ''
-  const p = String(standardPlatform).toLowerCase()
-  if (p.includes('boss')) standardPlatform = 'Boss直聘'
-  else if (p.includes('51job') || p.includes('51')) standardPlatform = '51job'
-  else if (p.includes('智联') || p.includes('zhilian')) standardPlatform = '智联'
-  else if (p.includes('猎聘') || p.includes('liepin')) standardPlatform = '猎聘'
+  // 统一标准化平台标识（Boss直聘 / 猎聘 / 智联 / 51job）
+  const standardPlatform = standardizePlatform(platform || jobRaw.platform || '')
 
   const jobWithPlatform = {
     ...jobRaw,
@@ -88,6 +93,23 @@ export function extractStructuredAndPayload(
   const businessDistrict = normalized.businessDistrict || jobRaw.businessDistrict || null
   const address = normalized.address || jobRaw.address || null
 
+  // 51job 列表页技能标签通常混杂在 jobTags 中，过滤掉经验/学历/福利词后补齐 skills
+  let finalSkills = Array.isArray(normalized.skills) ? normalized.skills : []
+  if (standardPlatform === '51job' && finalSkills.length === 0 && (jobRaw.jobTags || jobRaw.jobTagsList)) {
+    const rawTags = extractTagArray([jobRaw.jobTags, jobRaw.jobTagsList], { objectKeys: ['jobTagName', 'text', 'label', 'name'] })
+    finalSkills = filter51JobSkillTags(rawTags, normalized.welfareList || [])
+  }
+
+  // 智联补齐 proxyModel.proxiedOrgName 作为 clientCompanyName 兜底
+  let clientCompanyName = normalized.clientCompanyName ? String(normalized.clientCompanyName).trim() : null
+  if (!clientCompanyName && standardPlatform === '智联' && normalized.isHeadhunter) {
+    const proxied = String(jobRaw.proxyModel?.proxiedOrgName || '').trim()
+    if (proxied) clientCompanyName = proxied
+  }
+
+  const isSourceHeadhunter = detectSourceHeadhunter(standardPlatform, jobRaw, jobRaw.jobDetail || null)
+  const validDesc = isValidJobDesc(normalized.jobDesc)
+
   const structuredJobData = {
     salaryMin: parsedSalary.salaryMin,
     salaryMax: parsedSalary.salaryMax,
@@ -102,12 +124,15 @@ export function extractStructuredAndPayload(
     experience: expStr || null,
     expMinYears: parsedExp.expMinYears,
     expMaxYears: parsedExp.expMaxYears,
-    skills: safeStringifyArray(normalized.skills),
+    skills: safeStringifyArray(finalSkills),
     welfareList: safeStringifyArray(normalized.welfareList),
     hrName: normalized.hrName || jobRaw.hrName || null,
     hrPosition: normalized.hrPosition || jobRaw.hrPosition || null,
     isHeadhunter: !!normalized.isHeadhunter,
-    clientCompanyName: normalized.clientCompanyName ? String(normalized.clientCompanyName).trim() : null,
+    isSourceHeadhunter,
+    hasDetail: validDesc,
+    ...(validDesc ? { detailFetchedAt: new Date() } : {}),
+    clientCompanyName,
     clientIndustry: normalized.clientIndustry ? String(normalized.clientIndustry).trim() : null,
     clientScale: normalized.clientScale ? String(normalized.clientScale).trim() : null,
     clientStage: normalized.clientStage ? String(normalized.clientStage).trim() : null,
@@ -116,7 +141,7 @@ export function extractStructuredAndPayload(
   }
 
   const payloadData = {
-    jobDesc: normalized.jobDesc || null,
+    jobDesc: validDesc ? normalized.jobDesc : null,
     jobUrl: normalized.jobUrl || null
   }
 

@@ -1,9 +1,10 @@
 import type { JobProcessor } from './types'
-import { cleanCompanyName, extractCompanyMetadata, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
+import { cleanCompanyName, buildCompanyProfileUpdate, resolveCompanyFullName, isCorporateName, safeUpdateCompany, findExistingCompanyOnConflict } from '../companyProcessors/types'
 import { computeDescHash } from '../descHash'
 import { resolveJobHrActive } from '../hrAnalytics'
 import { extractStructuredAndPayload, syncJobDetailPayload } from '../jobDualWriter'
 import { syncJobCanonicalAfterSave } from '../canonicalCompany'
+import { extractPlatformCompanyProfile } from '../parsers'
 
 // 解析 Boss直聘 的职位数据
 export const processBossJob: JobProcessor = async (job, platform, prisma) => {
@@ -206,7 +207,7 @@ export const processBossJob: JobProcessor = async (job, platform, prisma) => {
   }
 
   // 再保存公司数据（代招公司元数据隔离保护防火墙）
-  const meta = extractCompanyMetadata(job)
+  const meta = extractPlatformCompanyProfile('Boss直聘', job, null, jobDetail.zpData?.brandComInfo || null)
   const cleanBrandIndustry = (typeof job.brandIndustry === 'string' && !/^\d+$/.test(job.brandIndustry.trim())) ? job.brandIndustry.trim() : ''
   const cleanComIndustry = (typeof brandComInfo.industryName === 'string' && !/^\d+$/.test(brandComInfo.industryName.trim())) ? brandComInfo.industryName.trim() : ''
   const companyTableFullName = isHeadhunterJob ? cleanName : finalFullName
@@ -217,6 +218,7 @@ export const processBossJob: JobProcessor = async (job, platform, prisma) => {
     companyIndustry: isHeadhunterJob ? '人力资源服务' : (meta.industry || cleanBrandIndustry || cleanComIndustry || ''),
     companyScale: isHeadhunterJob ? '' : (meta.scale || (typeof job.brandScaleName === 'string' ? job.brandScaleName : '') || (typeof brandComInfo.scaleName === 'string' ? brandComInfo.scaleName : '') || ''),
     companyStage: isHeadhunterJob ? '' : (meta.stage || (typeof job.brandStageName === 'string' ? job.brandStageName : '') || (typeof brandComInfo.stageName === 'string' ? brandComInfo.stageName : '') || ''),
+    logo: isHeadhunterJob ? '' : (meta.logo || job.brandLogo || ''),
     sourcePlatform: 'Boss直聘'
   }
 
@@ -244,16 +246,12 @@ export const processBossJob: JobProcessor = async (job, platform, prisma) => {
           needUpdate.industry = '人力资源服务'
         }
       } else if (!existingCompany.isAgency) {
-        // 场景 A：仅企业直招公司允许补齐所属行业与规模
+        // 场景 A：仅企业直招公司允许补齐所属行业、Logo 与工商信息
         if ((!existingCompany.companyFullName || (!isCorporateName(existingCompany.companyFullName) && isCorporateName(companyTableFullName))) && companyTableFullName) {
           needUpdate.companyFullName = companyTableFullName
         }
         if (!existingCompany.companyId && companyId) needUpdate.companyId = String(companyId)
-        if ((!existingCompany.industry || /^\d+$/.test(String(existingCompany.industry).trim())) && meta.industry) needUpdate.industry = meta.industry
-        if (!existingCompany.scale && meta.scale) needUpdate.scale = meta.scale
-        if (!existingCompany.stage && meta.stage) needUpdate.stage = meta.stage
-        if (!existingCompany.companyType && meta.companyType) needUpdate.companyType = meta.companyType
-        if (!existingCompany.welfareList && meta.welfareList) needUpdate.welfareList = meta.welfareList
+        Object.assign(needUpdate, buildCompanyProfileUpdate(meta, existingCompany, true))
       }
       if (!existingCompany.rawData) needUpdate.rawData = JSON.stringify(companyRawData)
 
@@ -271,11 +269,9 @@ export const processBossJob: JobProcessor = async (job, platform, prisma) => {
             sourcePlatform: 'Boss直聘',
             companyId: companyId ? String(companyId) : undefined,
             isAgency: isHeadhunterJob,
-            industry: isHeadhunterJob ? '人力资源服务' : (meta.industry || undefined),
-            scale: isHeadhunterJob ? undefined : (meta.scale || undefined),
-            stage: isHeadhunterJob ? undefined : (meta.stage || undefined),
-            companyType: isHeadhunterJob ? undefined : (meta.companyType || undefined),
-            welfareList: isHeadhunterJob ? undefined : (meta.welfareList || undefined),
+            ...(isHeadhunterJob
+              ? { industry: '人力资源服务' }
+              : buildCompanyProfileUpdate(meta, null, false)),
             rawData: JSON.stringify(companyRawData)
           }
         })
@@ -299,8 +295,7 @@ export const processBossJob: JobProcessor = async (job, platform, prisma) => {
                 needUpdate.companyFullName = companyTableFullName
               }
               if (!newlyInserted.companyId && companyId) needUpdate.companyId = String(companyId)
-              if (!newlyInserted.industry && meta.industry) needUpdate.industry = meta.industry
-              if (!newlyInserted.scale && meta.scale) needUpdate.scale = meta.scale
+              Object.assign(needUpdate, buildCompanyProfileUpdate(meta, newlyInserted, true))
             }
             if (Object.keys(needUpdate).length > 0) {
               needUpdate.updatedAt = updatedAt

@@ -206,13 +206,7 @@ export const tools: AgentTool[] = [
         return { error: `未找到 jobId 为 ${params.jobId} 的职位` }
       }
 
-      let jobDesc = job.detailPayload?.jobDesc || ''
-      if (!jobDesc && job.rawData) {
-        try {
-          const raw = JSON.parse(job.rawData)
-          jobDesc = raw['职位描述'] || raw['jobDescription'] || ''
-        } catch {}
-      }
+      const jobDesc = job.detailPayload?.jobDesc || ''
 
       const aiResult = await prisma.aiJobResult.findUnique({
         where: { jobId: params.jobId }
@@ -220,7 +214,7 @@ export const tools: AgentTool[] = [
 
       const company = await prisma.company.findFirst({
         where: { companyName: job.companyName },
-        select: { industry: true, scale: true, stage: true, companyType: true, isAgency: true }
+        select: { industry: true, scale: true, stage: true, companyType: true, isAgency: true, address: true, description: true }
       })
 
       return {
@@ -285,17 +279,11 @@ export const tools: AgentTool[] = [
         }
       }
 
-      // 获取简历与 JD
+      // 获取简历与 JD（直接读结构化附表）
       const candidateResume = await getResumeContent(context, params.resumeProfileId)
       if (!candidateResume) return { error: '未找到有效简历，请先在简历管理中添加简历' }
 
-      let jobDesc = job.detailPayload?.jobDesc || ''
-      if (!jobDesc && job.rawData) {
-        try {
-          const raw = JSON.parse(job.rawData)
-          jobDesc = raw['职位描述'] || raw['jobDescription'] || ''
-        } catch {}
-      }
+      const jobDesc = job.detailPayload?.jobDesc || ''
 
       const activeProfile = await getActiveAiProfile(context)
       const prompt = `
@@ -366,13 +354,7 @@ ${candidateResume}
       const candidateResume = await getResumeContent(context, params.resumeProfileId)
       if (!candidateResume) return { error: '未找到有效简历，请先添加简历' }
 
-      let jobDesc = job.detailPayload?.jobDesc || ''
-      if (!jobDesc && job.rawData) {
-        try {
-          const raw = JSON.parse(job.rawData)
-          jobDesc = raw['职位描述'] || raw['jobDescription'] || ''
-        } catch {}
-      }
+      const jobDesc = job.detailPayload?.jobDesc || ''
 
       const activeProfile = await getActiveAiProfile(context)
       const prompt = `
@@ -506,8 +488,7 @@ ${candidateResume}
           location: true,
           city: true,
           hrActiveLevel: true,
-          isHeadhunter: true,
-          rawData: true
+          isHeadhunter: true
         }
       })
 

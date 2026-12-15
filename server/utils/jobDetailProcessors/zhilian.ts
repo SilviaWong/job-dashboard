@@ -1,7 +1,7 @@
 import { getPrisma } from '#prisma'
 import { JobStatus } from '../../../utils/enums'
 import { cleanCompanyName, upsertCompanyFromDetail } from '../companyProcessors/types'
-import { cleanHtmlText } from '../jobNormalizer'
+import { extractPlatformJobDetailPatch, buildJobDetailUpdateFields } from '../parsers'
 
 /**
  * 处理并持久化从【智联招聘】平台同步过来的职位详情数据
@@ -105,12 +105,9 @@ export async function processZhilianJobDetail(detail: any, rawPlatform: string, 
   })
 
   // =========================================================================
-  // 第四步：联动更新 Job 职位表中的相关字段
+  // 第四步：联动更新 Job 职位表中的全部结构化字段
   // =========================================================================
-  // 4.1 同步更新 Job 表中的公司全称 companyFullName 以及平台时间
-  const publishTime = detail['发布时间'] || detailedPosition.positionPublishTime || detailedPosition.publishTime || ''
-  const updateTime = detail['页面更新时间'] || detail['更新时间'] || detailedPosition.publishTime || ''
-  const detailExperience = detail['工作经验'] || detailedPosition.positionWorkingExp || detailedPosition.workingExp || ''
+  const detailPatch = extractPlatformJobDetailPatch('智联', detail)
 
   const isExpired =
     isInvalidPage ||
@@ -122,6 +119,7 @@ export async function processZhilianJobDetail(detail: any, rawPlatform: string, 
     jobStatusRaw === '已下线'
 
   const jobUpdateData: any = {
+    ...buildJobDetailUpdateFields(detailPatch, updatedAt),
     updatedAt: updatedAt,
     lastCheckedAt: updatedAt
   }
@@ -131,9 +129,6 @@ export async function processZhilianJobDetail(detail: any, rawPlatform: string, 
     jobUpdateData.status = JobStatus.EXPIRED
   }
   if (companyFullName) jobUpdateData.companyFullName = companyFullName
-  if (publishTime) jobUpdateData.platformPublishTime = String(publishTime).trim()
-  if (updateTime) jobUpdateData.platformUpdateTime = String(updateTime).trim()
-  if (detailExperience) jobUpdateData.experience = String(detailExperience).trim()
 
   await prisma.job.updateMany({
     where: { jobId: String(jobId), platform: standardizedPlatform },
@@ -141,26 +136,23 @@ export async function processZhilianJobDetail(detail: any, rawPlatform: string, 
   })
 
   // 4.3 若抓取到有效职位描述，同步清洗并写入 JobDetailPayload 冷数据表
-  const rawJobDesc = detail['职位描述'] || detail.jobDescribe || detailedPosition.description || detailedPosition.jobDesc || jobDetail.position?.desc?.description || ''
-  if (rawJobDesc) {
+  if (detailPatch.jobDesc || detailPatch.jobUrl) {
     try {
       const targetJob = await prisma.job.findFirst({
         where: { jobId: String(jobId), platform: standardizedPlatform },
         select: { id: true }
       })
       if (targetJob) {
-        const cleanDesc = cleanHtmlText(rawJobDesc)
-        const jobUrl = detail['抓取源URL'] || detail['职位链接'] || detail.positionUrl || detailedPosition.positionUrl || detail.jobUrl || detail.url || ''
         await prisma.jobDetailPayload.upsert({
           where: { jobRecordId: targetJob.id },
           update: {
-            jobDesc: cleanDesc,
-            ...(jobUrl ? { jobUrl } : {})
+            ...(detailPatch.jobDesc ? { jobDesc: detailPatch.jobDesc } : {}),
+            ...(detailPatch.jobUrl ? { jobUrl: detailPatch.jobUrl } : {})
           },
           create: {
             jobRecordId: targetJob.id,
-            jobDesc: cleanDesc,
-            jobUrl: jobUrl || null
+            jobDesc: detailPatch.jobDesc || null,
+            jobUrl: detailPatch.jobUrl || null
           }
         })
       }

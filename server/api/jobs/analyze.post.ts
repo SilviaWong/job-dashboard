@@ -1,5 +1,6 @@
 import { getPrisma } from '#prisma'
 import { resolveAiRequest } from '../../utils/aiCaller'
+import { buildJobContextFromDb } from '../../utils/jobContextBuilder'
 
 const AI_SCORING_PROMPT = `
 你现在是一位严格的招聘评估专家。请对比求职者简历与职位JD，严格按照以下维度评分(0-100分)：
@@ -43,13 +44,30 @@ export default defineEventHandler(async (event) => {
   const prisma = getPrisma(event)
 
   try {
-    // 1. Fetch Job
+    // 1. Fetch Job (structured columns + detailPayload only, no rawData)
     const job = await prisma.job.findFirst({
       where: { jobId },
-      include: {
-        detailPayload: {
-          select: { jobDesc: true }
-        }
+      select: {
+        jobId: true,
+        title: true,
+        companyName: true,
+        companyFullName: true,
+        platform: true,
+        salary: true,
+        location: true,
+        city: true,
+        area: true,
+        businessDistrict: true,
+        address: true,
+        experience: true,
+        education: true,
+        skills: true,
+        welfareList: true,
+        hrName: true,
+        hrPosition: true,
+        isHeadhunter: true,
+        clientCompanyName: true,
+        detailPayload: { select: { jobDesc: true, jobUrl: true } }
       }
     })
 
@@ -95,45 +113,12 @@ export default defineEventHandler(async (event) => {
       return { success: false, error: '当前激活的大模型配置不完整' }
     }
 
-    // 3. Construct Prompt
-    let rawData = job.rawData ? JSON.parse(job.rawData) : {}
-    let jobInfo = null
-    let jobDescription = ''
-    const platform = (job.platform || '').toLowerCase()
-
-    switch (platform) {
-      case '猎聘':
-        jobInfo = rawData.jobDetailJson || {}
-        jobDescription = jobInfo.description || jobInfo.supplementalDomData?.jobDescribe || ''
-        break
-      case 'boss直聘':
-        jobInfo = rawData.jobDetail?.zpData?.jobInfo || {}
-        jobDescription = jobInfo.postDescription || ''
-        break
-      case '智联':
-        const jobDetailData = rawData.jobDetailData || {};
-        jobInfo = rawData.jobDetail?.detailedPosition || {}
-        jobDescription = jobDetailData.position?.desc?.description || jobInfo.description || jobInfo.jobDesc || ''
-        break
-      case '51job':
-        jobInfo = rawData.raw_detail_json?.detailJobInfo || {}
-        jobDescription = rawData.jobDescribe || jobInfo.jobDescribe || ''
-        break
-      default:
-        jobDescription = rawData.jobDescription || ''
-        break
-    }
-
-    if (!jobDescription || jobDescription.trim() === '') {
-      jobDescription = job.detailPayload?.jobDesc || rawData.jobDescription || rawData.jobDesc || ''
-    }
+    // 3. Construct Prompt (100% structured DB fields)
+    const jobCtx = buildJobContextFromDb(job)
 
     const prompt = `
 === 职位信息 ===
-职位名称：${job.title}
-公司名称：${job.companyName}
-岗位要求/描述：
-${jobDescription}
+${jobCtx.structuredText}
 
 === 候选人简历 ===
 ${candidateResume}

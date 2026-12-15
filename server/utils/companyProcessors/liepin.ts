@@ -1,5 +1,6 @@
-import { cleanCompanyName, type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { cleanCompanyName, type CompanyProcessor, buildCompanyProfileUpdate, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
 import { syncSourceCompanyToCanonical } from '../canonicalCompany'
+import { extractPlatformCompanyProfile } from '../parsers'
 
 /**
  * 处理并持久化从【猎聘】平台同步过来的公司数据
@@ -85,42 +86,23 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
   // 第四步：执行更新或插入逻辑
   // =========================================================================
   let savedCompanyId: string | null = null
+  const meta = extractPlatformCompanyProfile('猎聘', null, rawData || company, null)
 
   if (existingCompany) {
     savedCompanyId = existingCompany.id
-    // -----------------------------------------------------------------------
-    // 分支 A：公司记录已存在
-    // 1. 来源是普通列表 liepin_companies_db_v1：
-    //    若 rawData2 字段已经有值，则不操作（不更新，直接跳过）；
-    //    若 rawData2 字段为空，才补齐更新。
-    // 2. 来源是企业详情 liepin_company_details：
-    //    强制更新 rawData2 为最新的全量详情数据，并更新全称与ID。
-    // -----------------------------------------------------------------------
     if (!isDetailSource && existingCompany.rawData2) {
       // 来源是 liepin_companies_db_v1，且已有 rawData2，跳过不更新
-      // console.log(`[Liepin Company Processor] 来源为 ${dataSource || 'liepin_companies_db_v1'}，企业 [${existingCompany.companyName}] 已存在且 rawData2 不为空，跳过更新`)
     } else {
-      const meta = extractCompanyMetadata(rawData || company)
       await safeUpdateCompany(prisma, existingCompany.id, {
         rawData2: stringifiedData,
         companyId: companyId || existingCompany.companyId,
         companyFullName: cFullName || existingCompany.companyFullName,
         companyName: cName || existingCompany.companyName,
         updatedAt: updatedAt,
-        ...(meta.industry ? { industry: meta.industry } : {}),
-        ...(meta.scale ? { scale: meta.scale } : {}),
-        ...(meta.stage ? { stage: meta.stage } : {}),
-        ...(meta.companyType ? { companyType: meta.companyType } : {}),
-        ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-        ...(meta.logo ? { logo: meta.logo } : {}),
-        ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+        ...buildCompanyProfileUpdate(meta, existingCompany, !isDetailSource)
       })
     }
   } else if (cName || cFullName) {
-    // -----------------------------------------------------------------------
-    // 分支 B：公司记录不存在 -> 执行 CREATE 新增
-    // -----------------------------------------------------------------------
-    const meta = extractCompanyMetadata(rawData || company)
     try {
       const created = await prisma.company.create({
         data: {
@@ -131,18 +113,11 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
           createdAt: createdAt,
           updatedAt: updatedAt,
           rawData2: stringifiedData,
-          industry: meta.industry,
-          scale: meta.scale,
-          stage: meta.stage,
-          companyType: meta.companyType,
-          creditCode: meta.creditCode,
-          logo: meta.logo,
-          welfareList: meta.welfareList
+          ...buildCompanyProfileUpdate(meta, null, false)
         }
       })
       savedCompanyId = created.id
     } catch (createErr: any) {
-      // 处理唯一索引冲突异常（P2002），防止并发写入时报错
       if (createErr.code === 'P2002') {
         const newlyCreated = await findExistingCompanyOnConflict(
           prisma,
@@ -162,13 +137,7 @@ export const processLiepinCompany: CompanyProcessor = async (company, platform, 
               companyFullName: cFullName || newlyCreated.companyFullName,
               companyName: cName || newlyCreated.companyName,
               updatedAt: updatedAt,
-              ...(meta.industry ? { industry: meta.industry } : {}),
-              ...(meta.scale ? { scale: meta.scale } : {}),
-              ...(meta.stage ? { stage: meta.stage } : {}),
-              ...(meta.companyType ? { companyType: meta.companyType } : {}),
-              ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-              ...(meta.logo ? { logo: meta.logo } : {}),
-              ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+              ...buildCompanyProfileUpdate(meta, newlyCreated, !isDetailSource)
             })
           }
         }

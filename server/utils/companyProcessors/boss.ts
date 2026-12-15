@@ -1,5 +1,6 @@
-import { cleanCompanyName, type CompanyProcessor, extractCompanyMetadata, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
+import { cleanCompanyName, type CompanyProcessor, buildCompanyProfileUpdate, safeUpdateCompany, findExistingCompanyOnConflict } from './types'
 import { syncSourceCompanyToCanonical } from '../canonicalCompany'
+import { extractPlatformCompanyProfile } from '../parsers'
 
 /**
  * 处理并持久化从【Boss直聘】平台同步过来的公司数据
@@ -34,7 +35,7 @@ export const processBossCompany: CompanyProcessor = async (company, platform, pr
   cFullName = cleanCompanyName(cFullName)
 
   // 统一平台标识为中文“Boss直聘”
-  const standardizedPlatform = platform === 'boss' ? 'Boss直聘' : platform
+  const standardizedPlatform = 'Boss直聘'
   const rawData = company.rawData || company
   const stringifiedData = JSON.stringify(rawData)
   const createdAt = new Date()
@@ -66,34 +67,27 @@ export const processBossCompany: CompanyProcessor = async (company, platform, pr
 
 
   // =========================================================================
-  // 第三步：执行更新或插入逻辑（统一存入 rawData2 字段）
+  // 第三步：执行更新或插入逻辑（统一存入 rawData2 字段，同时落库全部结构化字段）
   // =========================================================================
   let savedCompanyId: string | null = null
+  const meta = extractPlatformCompanyProfile(standardizedPlatform, null, rawData || company, null)
 
   if (existingCompany) {
     // -----------------------------------------------------------------------
     // 分支 A：公司记录已存在 -> 执行 UPDATE 更新
     // -----------------------------------------------------------------------
     savedCompanyId = existingCompany.id
-    const meta = extractCompanyMetadata(rawData || company)
     await safeUpdateCompany(prisma, existingCompany.id, {
       rawData2: stringifiedData,
       companyId: companyId || existingCompany.companyId,
       companyFullName: cFullName || existingCompany.companyFullName,
       updatedAt: updatedAt,
-      ...(meta.industry ? { industry: meta.industry } : {}),
-      ...(meta.scale ? { scale: meta.scale } : {}),
-      ...(meta.stage ? { stage: meta.stage } : {}),
-      ...(meta.companyType ? { companyType: meta.companyType } : {}),
-      ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-      ...(meta.logo ? { logo: meta.logo } : {}),
-      ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+      ...buildCompanyProfileUpdate(meta, existingCompany, false)
     })
   } else if (cName) {
     // -----------------------------------------------------------------------
     // 分支 B：公司记录不存在 -> 执行 CREATE 新增
     // -----------------------------------------------------------------------
-    const meta = extractCompanyMetadata(rawData || company)
     try {
       const created = await prisma.company.create({
         data: {
@@ -104,13 +98,7 @@ export const processBossCompany: CompanyProcessor = async (company, platform, pr
           createdAt: createdAt,
           updatedAt: updatedAt,
           rawData2: stringifiedData,
-          industry: meta.industry,
-          scale: meta.scale,
-          stage: meta.stage,
-          companyType: meta.companyType,
-          creditCode: meta.creditCode,
-          logo: meta.logo,
-          welfareList: meta.welfareList
+          ...buildCompanyProfileUpdate(meta, null, false)
         }
       })
       savedCompanyId = created.id
@@ -131,13 +119,7 @@ export const processBossCompany: CompanyProcessor = async (company, platform, pr
             companyId: companyId || newlyCreated.companyId,
             companyFullName: cFullName || newlyCreated.companyFullName,
             updatedAt: updatedAt,
-            ...(meta.industry ? { industry: meta.industry } : {}),
-            ...(meta.scale ? { scale: meta.scale } : {}),
-            ...(meta.stage ? { stage: meta.stage } : {}),
-            ...(meta.companyType ? { companyType: meta.companyType } : {}),
-            ...(meta.creditCode ? { creditCode: meta.creditCode } : {}),
-            ...(meta.logo ? { logo: meta.logo } : {}),
-            ...(meta.welfareList ? { welfareList: meta.welfareList } : {})
+            ...buildCompanyProfileUpdate(meta, newlyCreated, false)
           })
         }
       } else {
