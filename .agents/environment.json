@@ -1,0 +1,9 @@
+{
+  "install": "npm ci --no-audit --no-fund && npx prisma db push --accept-data-loss",
+  "terminals": [
+    {
+      "name": "dev",
+      "command": "npm run dev"
+    }
+  ]
+}
